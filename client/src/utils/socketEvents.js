@@ -1,0 +1,23 @@
+// Socket.IO event name constants
+export const EVENTS = {
+  JOIN_BOARD: "join-board",
+  LEAVE_BOARD: "leave-board",
+  BOARD_STATE: "board-state",
+  STROKE_START: "stroke-start",
+  STROKE_MOVE: "stroke-move",
+  STROKE_END: "stroke-end",
+  STROKE_DELETE: "stroke-delete",
+  CURSOR_MOVE: "cursor-move",
+  USER_JOINED: "user-joined",
+  USER_LEFT: "user-left",
+  ROOM_USERS: "room-users",
+  REDO: "redo",
+  STROKE_UPDATE: "stroke-update",
+  FOLLOW_VIEWPORT: "follow-viewport",
+  VIEWPORT_SYNC: "viewport-sync",
+  VOTE_STICKY: "vote-sticky",
+  BOARD_DELETED: "board-deleted",
+  SAVE_CONFIRMED: "save-confirmed",
+  SAVE_ERROR: "save-error",
+  BOARD_ERROR: "board-error",
+};
