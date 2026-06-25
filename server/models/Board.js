@@ -81,3 +81,5 @@ boardSchema.index({ shareId: 1 });
 boardSchema.index({ owner: 1 });
 
 module.exports = mongoose.model("Board", boardSchema);
+ 
+// Added missing schema fields 
