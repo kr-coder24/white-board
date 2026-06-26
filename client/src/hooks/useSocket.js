@@ -239,3 +239,5 @@ export default function useSocket(boardId) {
     emitVoteSticky,
   };
 }
+ 
+// Optimized listener attachments 
