@@ -288,3 +288,5 @@ export default function Header({ onOpenShare, onFollowUser }) {
     </header>
   );
 }
+ 
+// Added click-outside logic 

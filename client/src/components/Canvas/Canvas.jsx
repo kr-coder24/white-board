@@ -546,3 +546,5 @@ function StickyEditOverlay({ strokeId, viewport, onClose, socketEmitters }) {
     />
   );
 }
+ 
+// Sticky note editing overlay support 

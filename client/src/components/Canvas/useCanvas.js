@@ -421,3 +421,5 @@ export default function useCanvas(canvasRef, socketEmitters) {
     handleStickyClick,
   };
 }
+ 
+// Sticky note editing overlay support 
