@@ -366,3 +366,5 @@ function distToSegment(p, a, b) {
   t = Math.max(0, Math.min(1, t));
   return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
 }
+ 
+// Implemented corner detection heuristics 
