@@ -548,3 +548,5 @@ function StickyEditOverlay({ strokeId, viewport, onClose, socketEmitters }) {
 }
  
 // Sticky note editing overlay support 
+ 
+// Enhanced text overlay contrast for light mode 

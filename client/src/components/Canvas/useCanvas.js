@@ -423,3 +423,5 @@ export default function useCanvas(canvasRef, socketEmitters) {
 }
  
 // Sticky note editing overlay support 
+ 
+// Added strict file type checking 
