@@ -305,3 +305,5 @@ html, body, #root {
 .save-dot.saved { background: var(--color-accent-green); }
 .save-dot.saving { background: var(--color-accent-yellow); animation: pulse-glow 1s ease-in-out infinite; }
 .save-dot.error { background: var(--color-accent-red); }
+ 
+/* Updated light mode variables */ 

@@ -161,3 +161,5 @@ export default function SharedBoardPage() {
     </div>
   );
 }
+ 
+// Render properties panel for editors 

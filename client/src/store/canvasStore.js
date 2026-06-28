@@ -173,3 +173,5 @@ const useCanvasStore = create((set, get) => ({
 }));
 
 export default useCanvasStore;
+ 
+// Dynamic stroke color default 
