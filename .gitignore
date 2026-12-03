@@ -19,6 +19,7 @@ client/.env
 client/.env.*
 server/.env
 server/.env.*
+!server/.env.example
 
 # Logs
 *.log
@@ -35,3 +36,4 @@ Thumbs.db
 
 # Generated project artifacts
 client/css_output.txt
+server/.board-assets/
