@@ -1,292 +1,109 @@
-import { useState, useRef, useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import {
-  ArrowLeft,
-  Share2,
-  Download,
-  Users,
-  Check,
-  Pencil,
-} from "lucide-react";
-import useCanvasStore from "../../store/canvasStore";
-import ThemeToggle from "../ThemeToggle/ThemeToggle";
-import useAuthStore from "../../store/authStore";
-import { exportAsPng, exportAsJson, exportAsSvg, importFromJson } from "../../utils/exportUtils";
+import { ArrowLeft, ChevronDown, Download, Pencil, Plus, Vote } from "lucide-react";
 import axios from "axios";
 import toast from "react-hot-toast";
+import useCanvasStore from "../../store/canvasStore";
+import useAuthStore from "../../store/authStore";
+import { exportAsPng, exportAsJson, exportAsSvg, importFromJson } from "../../utils/exportUtils";
+import { PAPER_COLORS } from "../../utils/boardAppearance";
 
-function useClickOutside(ref, handler) {
-  useEffect(() => {
-    const listener = (e) => {
-      if (!ref.current || ref.current.contains(e.target)) return;
-      handler();
-    };
-    document.addEventListener("mousedown", listener);
-    return () => document.removeEventListener("mousedown", listener);
-  }, [ref, handler]);
-}
+const SAVE_LABELS = { saved: "Saved", saving: "Saving…", connecting: "Connecting…", loading: "Loading board…", offline: "Offline", pending: "Edits pending", error: "Save failed" };
 
-export default function Header({ onOpenShare, onFollowUser }) {
+export default function Header({ onOpenShare, socketEmitters }) {
   const navigate = useNavigate();
-  const { user } = useAuthStore();
-  const {
-    boardId,
-    boardName,
-    isOwner,
-    connectedUsers,
-    remoteStrokes,
-    saveStatus,
-    strokes,
-    followUserId,
-    workshopMode,
-    setBoardInfo,
-    setStrokes,
-    setFollowUserId,
-    setWorkshopMode,
-  } = useCanvasStore();
-  const [isEditing, setIsEditing] = useState(false);
-  const [editName, setEditName] = useState(boardName);
+  const user = useAuthStore((state) => state.user);
+  const { boardId, boardName, isOwner, canEdit, connectedUsers, saveStatus, strokes, paper, followUserId, workshopMode,
+    setBoardInfo, setFollowUserId, setWorkshopMode } = useCanvasStore();
+  const [editName, setEditName] = useState(null);
   const [showExport, setShowExport] = useState(false);
-  const inputRef = useRef(null);
+  const [fileBusy, setFileBusy] = useState(false);
   const exportRef = useRef(null);
-
-  useClickOutside(exportRef, () => setShowExport(false));
-
-  useEffect(() => {
-    setEditName(boardName);
-  }, [boardName]);
+  const renameCancelled = useRef(false);
 
   useEffect(() => {
-    if (isEditing && inputRef.current) {
-      inputRef.current.focus();
-      inputRef.current.select();
+    if (!showExport) return;
+    function dismiss(event) {
+      if (event.key === "Escape" || (event.type === "pointerdown" && !exportRef.current?.contains(event.target))) setShowExport(false);
     }
-  }, [isEditing]);
+    window.addEventListener("pointerdown", dismiss);
+    window.addEventListener("keydown", dismiss);
+    return () => {
+      window.removeEventListener("pointerdown", dismiss);
+      window.removeEventListener("keydown", dismiss);
+    };
+  }, [showExport]);
 
-  const saveName = async () => {
-    setIsEditing(false);
-    if (editName.trim() && editName !== boardName) {
-      try {
-        await axios.put(`/api/boards/${boardId}`, { name: editName.trim() });
-        setBoardInfo({ boardName: editName.trim() });
-      } catch (err) {
-        toast.error("Failed to update board name");
-        setEditName(boardName);
-      }
+  async function saveName() {
+    const name = editName?.trim();
+    setEditName(null);
+    if (renameCancelled.current || !name || name === boardName) return;
+    try {
+      await axios.put(`/api/boards/${boardId}`, { name });
+      setBoardInfo({ boardName: name });
+    } catch {
+      toast.error("Could not rename the board");
     }
-  };
+  }
 
-  const handleKeyDown = (e) => {
-    if (e.key === "Enter") saveName();
-    if (e.key === "Escape") {
-      setIsEditing(false);
-      setEditName(boardName);
-    }
-  };
+  function canLeave() {
+    if (!["saving", "pending"].includes(useCanvasStore.getState().saveStatus)) return true;
+    toast.error("Wait for your edits to save before leaving");
+    return false;
+  }
 
-  const drawingUserIds = new Set(
-    Object.values(remoteStrokes)
-      .map((s) => s.userId)
-      .filter(Boolean)
-  );
+  async function processFile(action) {
+    setShowExport(false);
+    setFileBusy(true);
+    try { await action(); }
+    catch (error) { toast.error(error.response?.data?.message || error.message || "Could not process the file"); }
+    finally { setFileBusy(false); }
+  }
+
+  async function importBoard() {
+    if (!canLeave()) return;
+    const imported = await importFromJson();
+    if (!imported) return;
+    const name = typeof imported.name === "string" ? imported.name.trim().slice(0, 120) : "";
+    const { data } = await axios.post("/api/boards", { name: name || "Imported board", templateStrokes: imported.strokes });
+    navigate(`/board/${data.board.id}`);
+  }
 
   return (
-    <header
-      className="fixed top-0 left-0 right-0 z-30 glass-strong animate-slideDown"
-      style={{
-        borderBottom: "1px solid var(--color-header-border)",
-        height: "52px",
-      }}
-      id="board-header"
-    >
-      <div className="h-full px-4 flex items-center justify-between">
-        {/* Left */}
-        <div className="flex items-center gap-3">
-          <button
-            onClick={() => navigate("/dashboard")}
-            className="p-2 rounded-lg transition-colors hover:bg-white/5"
-            style={{ color: "var(--color-dark-200)" }}
-            id="header-back-btn"
-          >
-            <ArrowLeft size={18} />
-          </button>
-
-          {/* Board name */}
-          {isEditing ? (
-            <input
-              ref={inputRef}
-              value={editName}
-              onChange={(e) => setEditName(e.target.value)}
-              onBlur={saveName}
-              onKeyDown={handleKeyDown}
-              className="bg-transparent border-b border-accent-emerald text-sm font-semibold outline-none px-1 py-0.5"
-              style={{ color: "var(--color-text-primary)", minWidth: "120px" }}
-              id="board-name-input"
-            />
-          ) : (
-            <button
-              onClick={() => isOwner && setIsEditing(true)}
-              className="flex items-center gap-2 text-sm font-semibold hover:opacity-80 transition-opacity"
-              style={{ color: "var(--color-text-primary)" }}
-              id="board-name-display"
-            >
-              {boardName}
-              {isOwner && (
-                <Pencil size={12} style={{ color: "var(--color-dark-400)" }} />
-              )}
-            </button>
-          )}
-
-          {/* Save status */}
-          <div className="save-indicator ml-2">
-            <div className={`save-dot ${saveStatus}`} />
-            <span>
-              {saveStatus === "saved"
-                ? "Saved"
-                : saveStatus === "saving"
-                ? "Saving..."
-                : "Error"}
-            </span>
-          </div>
-        </div>
-
-        {/* Right */}
-        <div className="flex items-center gap-2">
-          {/* Connected users */}
-          {connectedUsers.length > 0 && (
-            <div className="flex items-center -space-x-2 mr-2" id="connected-users">
-              {connectedUsers.slice(0, 5).map((u) => (
-                <button
-                  key={u.userId}
-                  type="button"
-                  onClick={() => {
-                    if (u.userId === user?.id) return;
-                    const next = followUserId === u.userId ? null : u.userId;
-                    setFollowUserId(next);
-                    onFollowUser?.(next);
-                  }}
-                  className="w-7 h-7 rounded-full flex items-center justify-center text-xs font-semibold text-white border-2 transition-transform"
-                  style={{
-                    background: u.color,
-                    borderColor: followUserId === u.userId
-                      ? "#fff"
-                      : drawingUserIds.has(u.userId)
-                      ? "#fff"
-                      : "var(--color-dark-700)",
-                    boxShadow:
-                      followUserId === u.userId
-                        ? "0 0 0 2px var(--color-accent-emerald)"
-                        : drawingUserIds.has(u.userId)
-                        ? `0 0 0 2px ${u.color}`
-                        : "none",
-                    transform: drawingUserIds.has(u.userId) ? "scale(1.1)" : "scale(1)",
-                  }}
-                  title={`${u.name}${followUserId === u.userId ? " (following)" : drawingUserIds.has(u.userId) ? " (drawing)" : " — click to follow"}`}
-                >
-                  {u.name?.charAt(0).toUpperCase()}
-                </button>
-              ))}
-              {connectedUsers.length > 5 && (
-                <div
-                  className="w-7 h-7 rounded-full flex items-center justify-center text-xs font-medium border-2"
-                  style={{
-                    background: "var(--color-dark-600)",
-                    borderColor: "var(--color-dark-700)",
-                    color: "var(--color-dark-200)",
-                  }}
-                >
-                  +{connectedUsers.length - 5}
-                </div>
-              )}
-            </div>
-          )}
-
-          <ThemeToggle />
-
-          <button
-            onClick={() => setWorkshopMode(!workshopMode)}
-            className="btn-ghost text-xs px-2"
-            style={{
-              color: workshopMode ? "var(--color-accent-emerald)" : "var(--color-dark-200)",
-            }}
-            title="Workshop mode — vote on sticky notes"
-          >
-            Workshop
-          </button>
-
-          {/* Share */}
-          {isOwner && (
-            <button
-              onClick={onOpenShare}
-              className="btn-ghost flex items-center gap-1.5 text-xs"
-              id="header-share-btn"
-            >
-              <Share2 size={14} />
-              Share
-            </button>
-          )}
-
-          {/* Export dropdown */}
-          <div className="relative" ref={exportRef}>
-            <button
-              onClick={() => setShowExport(!showExport)}
-              className="btn-ghost flex items-center gap-1.5 text-xs"
-              id="header-export-btn"
-            >
-              <Download size={14} />
-              Export
-            </button>
-            {showExport && (
-              <div
-                className="absolute right-0 top-full mt-2 glass-strong rounded-xl p-1 animate-scaleIn"
-                style={{
-                  minWidth: "140px",
-                  boxShadow: "0 8px 24px rgba(0,0,0,0.3)",
-                }}
-              >
-                <button
-                  onClick={() => {
-                    exportAsPng(strokes);
-                    setShowExport(false);
-                  }}
-                  className="w-full px-3 py-2 text-left text-sm rounded-lg transition-colors hover:bg-white/5"
-                  style={{ color: "var(--color-dark-100)" }}
-                  id="export-png-btn"
-                >
-                  Export as PNG
-                </button>
-                <button
-                  onClick={() => {
-                    exportAsJson(strokes, boardName);
-                    setShowExport(false);
-                  }}
-                  className="w-full px-3 py-2 text-left text-sm rounded-lg transition-colors hover:bg-white/5"
-                  style={{ color: "var(--color-dark-100)" }}
-                  id="export-json-btn"
-                >
-                  Export as JSON
-                </button>
-                <button
-                  onClick={() => {
-                    importFromJson((imported) => {
-                      setStrokes(imported);
-                      toast.success("Board imported");
-                    });
-                    setShowExport(false);
-                  }}
-                  className="w-full px-3 py-2 text-left text-sm rounded-lg transition-colors hover:bg-white/5"
-                  style={{ color: "var(--color-dark-100)" }}
-                  id="import-json-btn"
-                >
-                  Import JSON
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
+    <header id="board-header" className="board-header">
+      <div className="surface board-identity">
+        <button className="icon-button" id="header-back-btn" aria-label="Leave board" title="My boards" onClick={() => { if (canLeave()) navigate("/dashboard"); }}><ArrowLeft size={18} /></button>
+        <span className="panel-divider" />
+        {editName !== null ? <input id="board-name-input" autoFocus aria-label="Board name" maxLength={120} value={editName} onChange={(event) => setEditName(event.target.value)} onBlur={saveName} onKeyDown={(event) => {
+          if (event.key === "Escape") { renameCancelled.current = true; event.currentTarget.blur(); }
+          if (event.key === "Enter") event.currentTarget.blur();
+        }} /> : isOwner ? <button id="board-name-display" className="board-title" onClick={() => { renameCancelled.current = false; setEditName(boardName); }}>
+          <span>{boardName}</span><Pencil size={13} />
+        </button> : <span id="board-name-display" className="board-title"><span>{boardName}</span></span>}
+        <div className="save-indicator" role="status"><span className={`save-dot ${saveStatus}`} /><span>{SAVE_LABELS[saveStatus]}</span></div>
       </div>
+      <div className="surface board-actions">
+        {connectedUsers.length > 0 && <div id="connected-users" className="board-presence" aria-label="People on this board">
+          {connectedUsers.slice(0, 4).map((member) => <button key={member.userId} className="presence-avatar" style={{ "--avatar-color": member.color }} title={member.name} disabled={member.userId === user?.id} aria-pressed={followUserId === member.userId} aria-label={`Follow ${member.name}`} onClick={() => {
+            const next = followUserId === member.userId ? null : member.userId;
+            setFollowUserId(next);
+            if (next) socketEmitters.requestViewport(next);
+          }}>{member.name?.trim().slice(0, 1).toUpperCase()}</button>)}
+          {connectedUsers.length > 4 && <span className="presence-more">+{connectedUsers.length - 4}</span>}
+        </div>}
+        {canEdit && <button className="icon-button action-button" aria-label="Vote" aria-pressed={workshopMode} title="Vote on sticky notes" onClick={() => setWorkshopMode(!workshopMode)}><Vote size={17} /><span>Vote</span></button>}
+        <div className="file-menu-anchor" ref={exportRef}>
+          <button className="icon-button action-button" id="header-export-btn" aria-label="File options" aria-expanded={showExport} disabled={fileBusy || saveStatus === "loading"} title="File options" onClick={() => setShowExport(!showExport)}><Download size={17} /><ChevronDown size={12} /></button>
+          {showExport && saveStatus !== "loading" && <div className="surface file-menu">
+            <button id="export-png-btn" onClick={() => processFile(() => exportAsPng(strokes, boardName, PAPER_COLORS[paper]))}>Download PNG</button>
+            <button id="export-svg-btn" onClick={() => processFile(() => exportAsSvg(strokes, boardName, PAPER_COLORS[paper]))}>Download SVG</button>
+            <button id="export-json-btn" onClick={() => processFile(() => exportAsJson(strokes, boardName))}>Download JSON</button>
+            {canEdit && <button id="import-json-btn" onClick={() => processFile(importBoard)}>Import JSON as new board</button>}
+          </div>}
+        </div>
+        {isOwner && <button className="btn-primary invite-button" id="header-share-btn" onClick={onOpenShare}><Plus size={17} /> Invite</button>}
+      </div>
+      {workshopMode && canEdit && <div className="surface vote-hint" role="status"><Vote size={16} /> Select a sticky note to add or remove your vote. <button onClick={() => setWorkshopMode(false)}>Done</button></div>}
     </header>
   );
 }
- 
-// Added click-outside logic 

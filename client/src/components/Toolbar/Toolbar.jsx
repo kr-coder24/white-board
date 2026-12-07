@@ -12,6 +12,7 @@ import {
   ArrowRight,
   StickyNote,
   Image,
+  Shapes,
 } from "lucide-react";
 import useCanvasStore from "../../store/canvasStore";
 
@@ -30,63 +31,55 @@ const tools = [
 ];
 
 export default function Toolbar({ onUndo, onRedo }) {
-  const { tool, setTool, undoStack, redoStack } = useCanvasStore();
+  const { tool, setTool, undoStack, redoStack, smartShapeEnabled, setSmartShapeEnabled } = useCanvasStore();
 
   return (
     <div
-      className="fixed left-4 top-1/2 -translate-y-1/2 z-30 glass-strong rounded-2xl p-2 flex flex-col gap-1 animate-slideUp"
-      style={{ boxShadow: "0 8px 32px rgba(0, 0, 0, 0.3)" }}
+      className="surface drawing-toolbar"
       id="toolbar"
+      role="toolbar"
+      aria-label="Drawing tools"
     >
+      <button
+        type="button"
+        className="icon-button auto-shapes-toggle"
+        role="switch"
+        aria-label="Auto shapes"
+        aria-checked={smartShapeEnabled}
+        title="Recognize pen shapes. For a two-stroke arrow, draw the shaft, then a V with its point at either end."
+        onClick={() => setSmartShapeEnabled(!smartShapeEnabled)}
+      >
+        <Shapes size={17} aria-hidden="true" /> <span>Auto shapes</span><span className="auto-shapes-indicator" aria-hidden="true" />
+      </button>
+      <span className="panel-divider" />
       {tools.map((t) => {
         const Icon = t.icon;
         const isActive = tool === t.id;
         return (
           <button
             key={t.id}
-            onClick={() => setTool(t.id)}
-            className="tooltip relative w-10 h-10 rounded-xl flex items-center justify-center transition-all"
-            style={{
-              background: isActive
-                ? "linear-gradient(135deg, var(--color-accent-emerald), var(--color-accent-teal))"
-                : "transparent",
-              color: isActive ? "#fff" : "var(--color-dark-200)",
-            }}
-            data-tooltip={`${t.label} (${t.shortcut})`}
+            onClick={() => { setTool(t.id); useCanvasStore.getState().setWorkshopMode(false); }}
+            className="icon-button"
+            title={t.id === "text" ? "Text (T) · Click to type or drag a text box" : `${t.label} (${t.shortcut})`}
+            aria-label={t.label}
+            aria-pressed={isActive}
             id={`tool-${t.id}`}
           >
             <Icon size={18} />
-            {isActive && (
-              <div
-                className="absolute -right-1 top-1/2 -translate-y-1/2 w-1 h-5 rounded-full"
-                style={{
-                  background:
-                    "linear-gradient(to bottom, var(--color-accent-emerald), var(--color-accent-teal))",
-                }}
-              />
-            )}
           </button>
         );
       })}
 
       {/* Divider */}
-      <div
-        className="my-1 mx-2 h-px"
-        style={{ background: "var(--color-dark-500)" }}
-      />
+      <span className="panel-divider" />
 
       {/* Undo/Redo */}
       <button
         onClick={onUndo}
         disabled={undoStack.length === 0}
-        className="tooltip w-10 h-10 rounded-xl flex items-center justify-center transition-all"
-        style={{
-          color:
-            undoStack.length > 0
-              ? "var(--color-dark-200)"
-              : "var(--color-dark-500)",
-        }}
-        data-tooltip="Undo (Ctrl+Z)"
+        className="icon-button"
+        title="Undo (Ctrl+Z)"
+        aria-label="Undo"
         id="tool-undo"
       >
         <Undo2 size={18} />
@@ -94,14 +87,9 @@ export default function Toolbar({ onUndo, onRedo }) {
       <button
         onClick={onRedo}
         disabled={redoStack.length === 0}
-        className="tooltip w-10 h-10 rounded-xl flex items-center justify-center transition-all"
-        style={{
-          color:
-            redoStack.length > 0
-              ? "var(--color-dark-200)"
-              : "var(--color-dark-500)",
-        }}
-        data-tooltip="Redo (Ctrl+Shift+Z)"
+        className="icon-button"
+        title="Redo (Ctrl+Shift+Z)"
+        aria-label="Redo"
         id="tool-redo"
       >
         <Redo2 size={18} />

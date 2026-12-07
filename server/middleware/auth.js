@@ -1,44 +1,23 @@
-const jwt = require("jsonwebtoken");
 const User = require("../models/User");
+const { getSession } = require("../services/sessionService");
 
-// Required auth — blocks unauthenticated requests
-const auth = async (req, res, next) => {
-  try {
-    const token = req.header("Authorization")?.replace("Bearer ", "");
-    if (!token) {
-      return res.status(401).json({ message: "No token, authorization denied" });
+async function optionalAuth(req, res, next) {
+  const session = await getSession(req.headers);
+  if (session) {
+    const user = await User.findById(session.userId);
+    if (user) {
+      req.user = user;
+      req.userId = user._id;
     }
-
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
-    const user = await User.findById(decoded.userId);
-    if (!user) {
-      return res.status(401).json({ message: "User not found" });
-    }
-
-    req.user = user;
-    req.userId = user._id;
-    next();
-  } catch (err) {
-    res.status(401).json({ message: "Token is not valid" });
-  }
-};
-
-// Optional auth — attaches user if token present, but doesn't block
-const optionalAuth = async (req, res, next) => {
-  try {
-    const token = req.header("Authorization")?.replace("Bearer ", "");
-    if (token) {
-      const decoded = jwt.verify(token, process.env.JWT_SECRET);
-      const user = await User.findById(decoded.userId);
-      if (user) {
-        req.user = user;
-        req.userId = user._id;
-      }
-    }
-  } catch (err) {
-    // Token invalid — continue as guest
   }
   next();
-};
+}
+
+async function auth(req, res, next) {
+  await optionalAuth(req, res, () => {
+    if (req.user) next();
+    else res.status(401).json({ message: "Sign in to continue" });
+  });
+}
 
 module.exports = { auth, optionalAuth };

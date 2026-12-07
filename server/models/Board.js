@@ -1,14 +1,16 @@
 const mongoose = require("mongoose");
+const { STROKE_TYPES } = require("../utils/validateStroke");
 
 const strokeSchema = new mongoose.Schema(
   {
     strokeId: { type: String, required: true },
     type: {
       type: String,
-      enum: ["pen", "rect", "ellipse", "line", "arrow", "text", "image", "sticky"],
+      enum: STROKE_TYPES,
       required: true,
     },
     points: [{ x: Number, y: Number }], // For pen tool
+    breaks: { type: [Number], default: undefined },
     bounds: {
       x: Number,
       y: Number,
@@ -20,6 +22,7 @@ const strokeSchema = new mongoose.Schema(
     text: String,          // For text tool
     position: { x: Number, y: Number }, // For text tool position
     fontSize: { type: Number, default: 16 },
+    fontFamily: { type: String, enum: ["sans", "hand", "mono"] },
     style: {
       color: { type: String, default: "#ffffff" },
       width: { type: Number, default: 2 },
@@ -29,6 +32,7 @@ const strokeSchema = new mongoose.Schema(
     },
     zIndex: { type: Number, default: 0 },
     src: String,
+    assetId: String,
     votes: [{ userId: String, userName: String }],
     userId: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
     userName: String,
@@ -45,6 +49,7 @@ const boardSchema = new mongoose.Schema(
       required: true,
       default: "Untitled Board",
       trim: true,
+      maxlength: 120,
     },
     owner: {
       type: mongoose.Schema.Types.ObjectId,
@@ -52,10 +57,18 @@ const boardSchema = new mongoose.Schema(
       required: true,
     },
     strokes: [strokeSchema],
+    kind: { type: String, enum: ["board", "room"], default: "board" },
+    strokeStorageVersion: Number,
+    revision: Number,
+    deletedAt: Date,
     shareId: {
       type: String,
       unique: true,
-      sparse: true, // Allows null values while keeping uniqueness
+      sparse: true,
+    },
+    shareLinks: {
+      view: { type: String, unique: true, sparse: true },
+      edit: { type: String, unique: true, sparse: true },
     },
     shareMode: {
       type: String,
@@ -76,8 +89,6 @@ const boardSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
-// Index for faster share link lookups
-boardSchema.index({ shareId: 1 });
 boardSchema.index({ owner: 1 });
 
 module.exports = mongoose.model("Board", boardSchema);

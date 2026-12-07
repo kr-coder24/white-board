@@ -1,42 +1,44 @@
 const express = require("express");
 const Board = require("../models/Board");
 const strokeService = require("../services/strokeService");
-const { optionalAuth } = require("../middleware/auth");
+const { auth } = require("../middleware/auth");
+const { runBoardTask } = require("../services/boardQueue");
+const { runTransaction } = require("../services/boardSync");
+const { canReadBoard } = require("../sockets/boardAuth");
+const { isId } = require("../utils/validateStroke");
 
 const router = express.Router();
 
-router.get("/:shareId", optionalAuth, async (req, res) => {
-  try {
-    const board = await Board.findOne({ shareId: req.params.shareId });
-    if (!board) {
+router.get("/:shareId", auth, async (req, res) => {
+  const { shareId } = req.params;
+  const match = isId(shareId) && await Board.findOne({
+    deletedAt: null,
+    $or: [{ "shareLinks.view": shareId }, { "shareLinks.edit": shareId }, { shareId }],
+  }).select("_id").lean();
+  if (!match) return res.status(404).json({ message: "Shared board not found" });
+  await runBoardTask(String(match._id), async () => {
+    const access = await runTransaction(req.app.get("distributedBoardSync"), async (session) => {
+      const access = await canReadBoard(String(match._id), req.userId, shareId, session);
+      if (access.ok && req.query.includeStrokes !== "false") access.strokes = await strokeService.getBoardStrokes(match._id, session);
+      return access;
+    });
+    if (!access.ok) {
       return res.status(404).json({ message: "Shared board not found" });
     }
-
-    if (board.shareMode === "private") {
-      return res.status(403).json({ message: "This board is private" });
-    }
-
-    await strokeService.migrateEmbeddedStrokes(board._id);
-    const strokes = await strokeService.getBoardStrokes(board._id);
-
-    const isOwner = req.userId && board.owner.toString() === req.userId.toString();
-    const canEdit = board.shareMode === "edit" && !!req.userId;
-
+    const { board, shareMode, isOwner, canWrite } = access;
     res.json({
       board: {
         id: board._id,
         name: board.name,
-        strokes,
-        shareMode: board.shareMode,
+        kind: board.kind || "board",
+        shareMode,
         isOwner,
-        canEdit,
+        canEdit: canWrite,
         owner: board.owner,
+        ...(access.strokes && { strokes: access.strokes }),
       },
     });
-  } catch (err) {
-    console.error("Get shared board error:", err);
-    res.status(500).json({ message: "Server error" });
-  }
+  });
 });
 
 module.exports = router;

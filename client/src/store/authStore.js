@@ -1,136 +1,72 @@
 import { create } from "zustand";
 import axios from "axios";
+import toast from "react-hot-toast";
 
 const API = "/api/auth";
+axios.defaults.baseURL = import.meta.env.VITE_API_URL || undefined;
+axios.defaults.withCredentials = true;
 
-const useAuthStore = create((set, get) => ({
-  user: null,
-  token: localStorage.getItem("wb_token") || null,
-  isLoading: false,
-  error: null,
-  showAuthModal: false,
-  pendingAction: null, // Action to execute after login
-  isInitialized: false,
-
-  // Open auth modal with optional pending action
-  openAuthModal: (pendingAction = null) => {
-    set({ showAuthModal: true, pendingAction, error: null });
-  },
-
-  closeAuthModal: () => {
-    set({ showAuthModal: false, pendingAction: null, error: null });
-  },
-
-  register: async (name, email, password) => {
+const useAuthStore = create((set, get) => {
+  async function authenticate(method, details) {
     set({ isLoading: true, error: null });
     try {
-      const res = await axios.post(`${API}/register`, { name, email, password });
-      const { token, user } = res.data;
-      localStorage.setItem("wb_token", token);
-      axios.defaults.headers.common["Authorization"] = `Bearer ${token}`;
-      set({ user, token, isLoading: false, showAuthModal: false });
-
-      // Execute pending action
-      const pending = get().pendingAction;
-      if (pending) {
-        pending();
-        set({ pendingAction: null });
-      }
+      const { data } = await axios.post(`${API}/${method}`, details);
+      const { pendingAction, sessionVersion } = get();
+      set({ user: data.user, sessionVersion: sessionVersion + 1, isLoading: false, showAuthModal: false, pendingAction: null });
+      pendingAction?.();
       return true;
-    } catch (err) {
-      set({
-        error: err.response?.data?.message || "Registration failed",
-        isLoading: false,
-      });
+    } catch (error) {
+      set({ error: error.response?.data?.message || "Could not sign in", isLoading: false });
       return false;
     }
-  },
+  }
 
-  login: async (email, password) => {
-    set({ isLoading: true, error: null });
-    try {
-      const res = await axios.post(`${API}/login`, { email, password });
-      const { token, user } = res.data;
-      localStorage.setItem("wb_token", token);
-      axios.defaults.headers.common["Authorization"] = `Bearer ${token}`;
-      set({ user, token, isLoading: false, showAuthModal: false });
+  return {
+    user: null,
+    sessionVersion: 0,
+    isLoading: false,
+    error: null,
+    showAuthModal: false,
+    pendingAction: null,
+    isInitialized: false,
 
-      // Execute pending action
-      const pending = get().pendingAction;
-      if (pending) {
-        pending();
-        set({ pendingAction: null });
+    openAuthModal: (pendingAction = null) => set({ showAuthModal: true, pendingAction, error: null }),
+    closeAuthModal: () => set({ showAuthModal: false, pendingAction: null, error: null }),
+    clearAuthError: () => set({ error: null }),
+    register: (name, email, password, verification) => authenticate("register", { name, email, password, ...verification }),
+    login: (email, password) => authenticate("login", { email, password }),
+
+    clearSession: () => set((state) => state.user ? { user: null, sessionVersion: state.sessionVersion + 1 } : state),
+    logout: async () => {
+      try {
+        await axios.post(`${API}/logout`);
+        get().clearSession();
+        return true;
+      } catch {
+        toast.error("Could not sign out. Please try again.");
+        return false;
       }
-      return true;
-    } catch (err) {
-      set({
-        error: err.response?.data?.message || "Login failed",
-        isLoading: false,
-      });
-      return false;
-    }
-  },
+    },
 
-  logout: () => {
-    localStorage.removeItem("wb_token");
-    delete axios.defaults.headers.common["Authorization"];
-    set({ user: null, token: null });
-  },
-
-  // Check if user is logged in (restore session)
-  checkAuth: async () => {
-    const token = get().token;
-    if (!token) {
-      set({ isInitialized: true });
-      return;
-    }
-
-    try {
-      axios.defaults.headers.common["Authorization"] = `Bearer ${token}`;
-      const res = await axios.get(`${API}/me`);
-      set({ user: res.data.user, isInitialized: true });
-    } catch (err) {
-      // Token expired/invalid
-      localStorage.removeItem("wb_token");
-      delete axios.defaults.headers.common["Authorization"];
-      set({ user: null, token: null, isInitialized: true });
-    }
-  },
-
-  // Helper: require auth for an action
-  requireAuth: (action) => {
-    const { user } = get();
-    if (user) {
-      action();
-    } else {
-      get().openAuthModal(action);
-    }
-  },
-
-  completeOAuthLogin: async (token) => {
-    try {
-      localStorage.setItem("wb_token", token);
-      axios.defaults.headers.common["Authorization"] = `Bearer ${token}`;
-      const res = await axios.get(`${API}/me`);
-      set({
-        user: res.data.user,
-        token,
-        showAuthModal: false,
-        error: null,
-      });
-      const pending = get().pendingAction;
-      if (pending) {
-        pending();
-        set({ pendingAction: null });
+    checkAuth: async () => {
+      // Remove the retired browser-stored bearer token after upgrading.
+      try { localStorage.removeItem("wb_token"); } catch { /* Storage may be disabled. */ }
+      const sessionVersion = get().sessionVersion;
+      try {
+        const { data } = await axios.get(`${API}/me`);
+        if (get().sessionVersion === sessionVersion) set({ user: data.user });
+      } catch {
+        if (get().sessionVersion === sessionVersion) set({ user: null });
+      } finally {
+        set({ isInitialized: true });
       }
-      return true;
-    } catch (err) {
-      localStorage.removeItem("wb_token");
-      delete axios.defaults.headers.common["Authorization"];
-      set({ user: null, token: null, error: "OAuth login failed" });
-      return false;
-    }
-  },
-}));
+    },
+
+    requireAuth: (action) => {
+      if (get().user) action();
+      else get().openAuthModal(action);
+    },
+  };
+});
 
 export default useAuthStore;

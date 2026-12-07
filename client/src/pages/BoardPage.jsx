@@ -1,8 +1,6 @@
 import { useEffect, useState } from "react";
-import { useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import axios from "axios";
-import toast from "react-hot-toast";
-
 import Canvas from "../components/Canvas/Canvas";
 import Toolbar from "../components/Toolbar/Toolbar";
 import ColorPicker from "../components/ColorPicker/ColorPicker";
@@ -11,132 +9,100 @@ import ShareModal from "../components/ShareModal/ShareModal";
 import ZoomControls from "../components/ZoomControls/ZoomControls";
 import PropertiesPanel from "../components/PropertiesPanel/PropertiesPanel";
 import ShortcutsModal from "../components/ShortcutsModal/ShortcutsModal";
-
 import useSocket from "../hooks/useSocket";
 import useHistory from "../hooks/useHistory";
 import useThumbnail from "../hooks/useThumbnail";
 import useCanvasStore from "../store/canvasStore";
+import useAuthStore from "../store/authStore";
 
-export default function BoardPage() {
-  const { id } = useParams();
-  const [isLoading, setIsLoading] = useState(true);
+
+export function BoardEditor({ id, shareId }) {
+  const [board, setBoard] = useState(null);
+  const [loadError, setLoadError] = useState(null);
   const [showShare, setShowShare] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
-  const { resetCanvasState, setBoardInfo, isOwner, viewport } = useCanvasStore();
-
-  const {
-    emitStrokeStart,
-    emitStrokeMove,
-    emitStrokeEnd,
-    emitStrokeDelete,
-    emitCursorMove,
-    emitUndo,
-    emitRedo,
-    emitStrokeUpdate,
-    emitFollowViewport,
-    emitViewportSync,
-    emitVoteSticky,
-  } = useSocket(id);
-
-  useThumbnail(id, isOwner);
-
-  const { undo, redo } = useHistory(emitUndo, emitRedo);
+  const user = useAuthStore((state) => state.user);
+  const { canEdit, isOwner, connectionError, shareMode, paper, viewport, followUserId } = useCanvasStore();
+  const socket = useSocket(board?.id, shareId);
+  const { emitViewportSync, emitUndo, emitRedo, emitStrokeUpdate } = socket;
+  const { undo, redo } = useHistory(emitUndo, emitRedo, emitStrokeUpdate);
+  useThumbnail(board?.id, isOwner);
 
   useEffect(() => {
-    const t = setTimeout(() => emitViewportSync(viewport), 200);
-    return () => clearTimeout(t);
-  }, [viewport, emitViewportSync]);
+    const controller = new AbortController();
+    useCanvasStore.getState().resetCanvasState();
+    const path = shareId ? `/api/share/${shareId}` : `/api/boards/${id}`;
+    axios.get(path, { params: { includeStrokes: false }, signal: controller.signal }).then(({ data }) => {
+      if (controller.signal.aborted) return;
+      const details = data.board;
+      useCanvasStore.getState().setBoardInfo({
+        boardId: details.id, boardName: details.name, isOwner: details.isOwner,
+        shareMode: details.shareMode, shareLinks: details.shareLinks || {},
+      });
+      setBoard(details);
+    }).catch((error) => {
+      if (!controller.signal.aborted) setLoadError(error.response?.data?.message || "Could not load this board.");
+    });
+    return () => {
+      controller.abort();
+      useCanvasStore.getState().resetCanvasState();
+    };
+  }, [id, shareId]);
 
   useEffect(() => {
-    const handleKeyDown = (e) => {
-      if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA")
-        return;
+    if (followUserId) return;
+    const timer = setTimeout(() => emitViewportSync(viewport), 100);
+    return () => clearTimeout(timer);
+  }, [viewport, emitViewportSync, followUserId]);
 
-      if ((e.ctrlKey || e.metaKey) && e.key === "z" && !e.shiftKey) {
-        e.preventDefault();
-        undo();
-      }
-      if ((e.ctrlKey || e.metaKey) && e.key === "z" && e.shiftKey) {
-        e.preventDefault();
-        redo();
+  useEffect(() => {
+    if (!canEdit) return;
+    const handleKeyDown = (event) => {
+      const target = event.target;
+      if (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable) return;
+      if (!(event.ctrlKey || event.metaKey)) return;
+      const key = event.key.toLowerCase();
+      if (key === "z" || key === "y") {
+        event.preventDefault();
+        if (key === "y" || event.shiftKey) redo();
+        else undo();
       }
     };
-
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [undo, redo]);
+  }, [canEdit, undo, redo]);
 
-  useEffect(() => {
-    resetCanvasState();
-
-    const fetchBoard = async () => {
-      try {
-        const res = await axios.get(`/api/boards/${id}`);
-        const board = res.data.board;
-        setBoardInfo({
-          boardId: board.id,
-          boardName: board.name,
-          isOwner: board.isOwner,
-          canEdit: board.isOwner,
-          shareMode: board.shareMode,
-          shareId: board.shareId || null,
-        });
-      } catch (err) {
-        toast.error("Failed to load board");
-      } finally {
-        setIsLoading(false);
-      }
-    };
-
-    if (id) fetchBoard();
-
-    return () => resetCanvasState();
-  }, [id, setBoardInfo, resetCanvasState]);
-
-  if (isLoading) {
+  if (loadError || connectionError) {
     return (
-      <div className="h-full flex items-center justify-center" style={{ background: "var(--color-bg-primary)" }}>
-        <div className="flex flex-col items-center gap-4 animate-fadeIn">
-          <div
-            className="w-12 h-12 border-3 border-t-transparent rounded-full animate-spin"
-            style={{
-              borderColor: "var(--color-accent-blue)",
-              borderTopColor: "transparent",
-            }}
-          />
-          <span className="text-sm" style={{ color: "var(--color-text-muted)" }}>
-            Loading board...
-          </span>
-        </div>
-      </div>
+      <main className="h-full flex flex-col items-center justify-center gap-4">
+        <p role="alert">{loadError || connectionError}</p>
+        <Link className="btn-primary" to={user ? "/dashboard" : "/"}>Go back</Link>
+      </main>
     );
   }
 
+  if (!board) {
+    return <main className="h-full flex items-center justify-center" role="status">Loading board…</main>;
+  }
+
   return (
-    <div className="h-full w-full relative overflow-hidden" style={{ background: "var(--color-bg-primary)" }}>
-      <Header
-        onOpenShare={() => setShowShare(true)}
-        onFollowUser={(userId) => userId && emitFollowViewport(userId)}
-      />
-      <Canvas
-        socketEmitters={{
-          emitStrokeStart,
-          emitStrokeMove,
-          emitStrokeEnd,
-          emitStrokeDelete,
-          emitCursorMove,
-          emitStrokeUpdate,
-          emitViewportSync,
-          emitVoteSticky,
-        }}
-        onShowShortcuts={() => setShowShortcuts(true)}
-      />
-      <Toolbar onUndo={undo} onRedo={redo} />
-      <PropertiesPanel />
-      <ColorPicker />
-      <ZoomControls />
+    <div className="board-workspace" data-paper={paper}>
+      <Header onOpenShare={() => setShowShare(true)} socketEmitters={socket} />
+      <Canvas socketEmitters={socket} onShowShortcuts={() => setShowShortcuts(true)} />
+      {canEdit && <Toolbar onUndo={undo} onRedo={redo} />}
+      {canEdit && <PropertiesPanel emitStrokeUpdate={emitStrokeUpdate} />}
+      {canEdit && <ColorPicker />}
+      <ZoomControls onShowShortcuts={() => setShowShortcuts(true)} />
       {showShortcuts && <ShortcutsModal onClose={() => setShowShortcuts(false)} />}
-      <ShareModal isOpen={showShare} onClose={() => setShowShare(false)} />
+      {isOwner && <ShareModal isOpen={showShare} onClose={() => setShowShare(false)} />}
+      {shareId && shareMode === "view" && (
+        <div id="view-only-banner" className="view-only-banner" role="status">View only</div>
+      )}
     </div>
   );
+}
+
+export default function BoardPage() {
+  const { id } = useParams();
+  return <BoardEditor key={id} id={id} />;
 }

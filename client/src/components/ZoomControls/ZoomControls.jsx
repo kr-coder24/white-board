@@ -1,67 +1,45 @@
-import { ZoomIn, ZoomOut, Maximize, Grid3x3 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { CircleHelp, Grid2X2, Minus, Plus, Scan } from "lucide-react";
 import useCanvasStore from "../../store/canvasStore";
 import { zoomAtPoint } from "../../utils/viewportUtils";
 
-export default function ZoomControls() {
-  const { viewport, setViewport, showGrid, toggleShowGrid } = useCanvasStore();
+export default function ZoomControls({ onShowShortcuts }) {
+  const { viewport, setViewport, resetViewport, paper, setPaper, grid, setGrid } = useCanvasStore();
+  const [showView, setShowView] = useState(false);
+  const viewRef = useRef(null);
 
-  const zoomBy = (factor) => {
-    const cx = window.innerWidth / 2;
-    const cy = window.innerHeight / 2;
-    const deltaY = factor > 1 ? -100 : 100;
-    setViewport(zoomAtPoint(viewport, cx, cy, deltaY));
-  };
+  useEffect(() => {
+    if (!showView) return;
+    const dismiss = (event) => {
+      if (event.key === "Escape" || (event.type === "pointerdown" && !viewRef.current?.contains(event.target))) setShowView(false);
+    };
+    window.addEventListener("pointerdown", dismiss);
+    window.addEventListener("keydown", dismiss);
+    return () => { window.removeEventListener("pointerdown", dismiss); window.removeEventListener("keydown", dismiss); };
+  }, [showView]);
 
-  const resetView = () => {
-    setViewport({ offsetX: 0, offsetY: 0, scale: 1 });
-  };
+  const zoomBy = (delta) => setViewport(zoomAtPoint(viewport, window.innerWidth / 2, window.innerHeight / 2, delta));
 
   return (
-    <div
-      className="fixed bottom-4 left-4 z-30 glass rounded-xl p-1 flex items-center gap-0.5"
-      id="zoom-controls"
-    >
-      <button
-        onClick={() => zoomBy(0.8)}
-        className="p-2 rounded-lg hover:bg-white/5 transition-colors"
-        style={{ color: "var(--color-text-muted)" }}
-        title="Zoom out"
-      >
-        <ZoomOut size={16} />
-      </button>
-      <span
-        className="text-xs font-medium px-2 min-w-[48px] text-center"
-        style={{ color: "var(--color-text-muted)" }}
-      >
-        {Math.round(viewport.scale * 100)}%
-      </span>
-      <button
-        onClick={() => zoomBy(1.25)}
-        className="p-2 rounded-lg hover:bg-white/5 transition-colors"
-        style={{ color: "var(--color-text-muted)" }}
-        title="Zoom in"
-      >
-        <ZoomIn size={16} />
-      </button>
-      <div className="w-px h-5 mx-1" style={{ background: "var(--color-dark-500)" }} />
-      <button
-        onClick={resetView}
-        className="p-2 rounded-lg hover:bg-white/5 transition-colors"
-        style={{ color: "var(--color-text-muted)" }}
-        title="Reset view (Ctrl+0)"
-      >
-        <Maximize size={16} />
-      </button>
-      <button
-        onClick={toggleShowGrid}
-        className="p-2 rounded-lg transition-colors"
-        style={{
-          color: showGrid ? "var(--color-accent-emerald)" : "var(--color-text-muted)",
-        }}
-        title="Toggle grid"
-      >
-        <Grid3x3 size={16} />
-      </button>
+    <div id="zoom-controls" className="surface view-controls">
+      <div className="view-anchor" ref={viewRef}>
+        <button className="icon-button" onClick={() => setShowView(!showView)} aria-label="Board appearance" title="Canvas and grid" aria-expanded={showView}><Grid2X2 size={17} /></button>
+        {showView && <div className="surface view-popover">
+          <h2>Board appearance</h2>
+          <div className="view-section"><span>Canvas</span><div role="group" aria-label="Canvas background" className="view-choices">
+            {["white", "black"].map((color) => <button key={color} aria-pressed={paper === color} onClick={() => setPaper(color)}><i data-swatch={color} />{color === "white" ? "White" : "Black"}</button>)}
+          </div></div>
+          <div className="view-section"><span>Grid</span><div role="group" aria-label="Grid style" className="view-choices">
+            {["dots", "lines", "off"].map((mode) => <button key={mode} aria-pressed={grid === mode} onClick={() => setGrid(mode)}>{mode[0].toUpperCase() + mode.slice(1)}</button>)}
+          </div></div>
+        </div>}
+      </div>
+      <span className="panel-divider" />
+      <button className="icon-button" onClick={() => zoomBy(100)} aria-label="Zoom out" title="Zoom out"><Minus size={16} /></button>
+      <button className="zoom-value" onClick={resetViewport} aria-label="Reset view" title="Reset view">{Math.round(viewport.scale * 100)}%</button>
+      <button className="icon-button" onClick={() => zoomBy(-100)} aria-label="Zoom in" title="Zoom in"><Plus size={16} /></button>
+      <button className="icon-button reset-view" onClick={resetViewport} aria-label="Reset pan and zoom" title="Reset view"><Scan size={16} /></button>
+      <button className="icon-button" onClick={onShowShortcuts} aria-label="Keyboard shortcuts" title="Keyboard shortcuts"><CircleHelp size={17} /></button>
     </div>
   );
 }

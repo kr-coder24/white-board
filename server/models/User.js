@@ -28,6 +28,7 @@ const userSchema = new mongoose.Schema(
       unique: true,
       sparse: true,
     },
+    emailVerifiedAt: Date,
     avatar: {
       type: String,
       default: null,

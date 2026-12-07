@@ -11,16 +11,15 @@ import SharedBoardPage from "./pages/SharedBoardPage";
 import AuthCallbackPage from "./pages/AuthCallbackPage";
 import AuthModal from "./components/AuthModal/AuthModal";
 import useAuthStore from "./store/authStore";
-import useThemeStore from "./store/themeStore";
 
 
 function ProtectedRoute({ children }) {
-  const { token, isInitialized } = useAuthStore();
+  const { user, isInitialized } = useAuthStore();
 
   // While still initializing auth, show loading
   if (!isInitialized) return null;
 
-  if (!token) {
+  if (!user) {
     return <Navigate to="/" replace />;
   }
 
@@ -29,24 +28,22 @@ function ProtectedRoute({ children }) {
 
 export default function App() {
   const { checkAuth, isInitialized } = useAuthStore();
-  const initTheme = useThemeStore((s) => s.initTheme);
 
   useEffect(() => {
     checkAuth();
-    initTheme();
 
     const interceptor = axios.interceptors.response.use(
       (res) => res,
       (err) => {
-        if (err.response?.status === 401) {
-          useAuthStore.getState().logout();
+        if (err.response?.status === 401 && useAuthStore.getState().user) {
+          useAuthStore.getState().clearSession();
           toast.error("Session expired — please sign in again");
         }
         return Promise.reject(err);
       }
     );
     return () => axios.interceptors.response.eject(interceptor);
-  }, [checkAuth, initTheme]);
+  }, [checkAuth]);
 
   if (!isInitialized) {
     return (
@@ -99,7 +96,7 @@ export default function App() {
             border: "1px solid var(--color-glass-border)",
             borderRadius: "12px",
             fontSize: "14px",
-            fontFamily: "Inter, sans-serif",
+            fontFamily: '"DM Sans", sans-serif',
             backdropFilter: "blur(10px)",
           },
           success: {
@@ -119,5 +116,3 @@ export default function App() {
     </BrowserRouter>
   );
 }
- 
-// Fixed ProtectedRoute race condition 

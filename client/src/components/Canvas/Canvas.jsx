@@ -1,16 +1,22 @@
-import { useRef, useEffect, useCallback, useState } from "react";
+import { useRef, useEffect, useLayoutEffect, useCallback, useMemo, useState } from "react";
 import useCanvasStore from "../../store/canvasStore";
-import useThemeStore from "../../store/themeStore";
+import { BOARD_FONTS, PAPER_COLORS, gridStep, inkColor } from "../../utils/boardAppearance";
 import useViewport from "./useViewport";
 import useCanvas from "./useCanvas";
-import { drawStroke, sortStrokesByZIndex, isPointNearStroke } from "../../utils/drawingUtils";
+import { drawStroke, sortStrokesByZIndex, isPointNearStroke, getStrokeBounds, loadBoardImage, TEXT_BOX_PADDING, TEXT_LINE_HEIGHT } from "../../utils/drawingUtils";
+import { createStrokeIndex } from "../../utils/strokeIndex";
+import { canEditElement, updateElement } from "../../utils/editing";
+import { clampScale, screenToWorld, worldToScreen } from "../../utils/viewportUtils";
 import UserCursors from "../UserCursors/UserCursors";
-import RemoteDrawingLabels from "../UserCursors/RemoteDrawingLabels";
 
 export default function Canvas({ socketEmitters, onShowShortcuts }) {
   const canvasRef = useRef(null);
-  const animFrameRef = useRef(null);
-  const cursorThrottleRef = useRef(0);
+  const previewRef = useRef(null);
+  const pointerRef = useRef(null);
+  const touchPointsRef = useRef(new Map());
+  const pinchRef = useRef(null);
+  const cursorRef = useRef({ lastSent: -Infinity, timer: null });
+  const [sizeRevision, setSizeRevision] = useState(0);
   const [spaceDown, setSpaceDown] = useState(false);
   const [isPanningUi, setIsPanningUi] = useState(false);
 
@@ -22,10 +28,10 @@ export default function Canvas({ socketEmitters, onShowShortcuts }) {
     remoteStrokes,
     selectedStrokeId,
     canEdit,
-    showGrid,
+    paper,
+    grid,
+    workshopMode,
   } = useCanvasStore();
-
-  const theme = useThemeStore((s) => s.theme);
 
   const {
     isPanning,
@@ -38,100 +44,174 @@ export default function Canvas({ socketEmitters, onShowShortcuts }) {
   } = useViewport(canvasRef);
 
   const {
+    isDrawing,
     textInput,
     setTextInput,
     stickyEditId,
     setStickyEditId,
     fileInputRef,
+    getWorldPoint,
     handleMouseDown,
     handleMouseMove,
     handleMouseUp,
     handleTextSubmit,
     handleImageFile,
     handleStickyClick,
+    cancelPointer,
   } = useCanvas(canvasRef, socketEmitters);
+
+  const queryStrokes = useMemo(() => createStrokeIndex(strokes), [strokes, sizeRevision]);
+  const editingTextId = textInput?.strokeId;
+
+  useEffect(() => {
+    const cursor = cursorRef.current;
+    return () => clearTimeout(cursor.timer);
+  }, []);
+
+  const publishCursor = useCallback((event) => {
+    const cursor = cursorRef.current;
+    cursor.point = getWorldPoint(event);
+    cursor.parked = false;
+    const { left, top, right, bottom } = canvasRef.current.getBoundingClientRect();
+    const { clientX: x, clientY: y } = event;
+    if (isPanning.current) cursor.drawingPoint = null;
+    if (isDrawing.current && x >= left && x < right && y >= top && y < bottom) cursor.drawingPoint = cursor.point;
+    // An exit often ends with a sample at the edge of the canvas or under a toolbar.
+    if (x >= left + 12 && x < right - 12 && y >= top + 12 && y < bottom - 12) cursor.interiorPoint = cursor.point;
+    if (cursor.timer !== null) return;
+    const delay = 33 - (performance.now() - cursor.lastSent);
+    const send = () => {
+      cursor.timer = null;
+      cursor.lastSent = performance.now();
+      socketEmitters?.emitCursorMove?.(cursor.point);
+    };
+    // Keep the latest position, and deliver it even if pointer events keep arriving.
+    if (delay <= 0) send();
+    else cursor.timer = setTimeout(send, delay);
+  }, [getWorldPoint, isDrawing, isPanning, socketEmitters]);
+
+  const parkCursor = useCallback(() => {
+    const cursor = cursorRef.current;
+    clearTimeout(cursor.timer);
+    cursor.timer = null;
+    cursor.lastSent = -Infinity;
+    const point = cursor.drawingPoint || cursor.interiorPoint || cursor.point;
+    if (!point || cursor.parked) return;
+    cursor.parked = true;
+    socketEmitters?.emitCursorMove?.({ ...point, idle: true });
+  }, [socketEmitters]);
+
+  useEffect(() => {
+    const parkIfHidden = () => { if (document.hidden) parkCursor(); };
+    window.addEventListener("blur", parkCursor);
+    document.addEventListener("visibilitychange", parkIfHidden);
+    return () => {
+      window.removeEventListener("blur", parkCursor);
+      document.removeEventListener("visibilitychange", parkIfHidden);
+    };
+  }, [parkCursor]);
 
   // ─── Resize canvas to fill window ───
   useEffect(() => {
     const resize = () => {
-      const canvas = canvasRef.current;
-      if (!canvas) return;
       const dpr = window.devicePixelRatio || 1;
-      canvas.width = window.innerWidth * dpr;
-      canvas.height = window.innerHeight * dpr;
-      canvas.style.width = `${window.innerWidth}px`;
-      canvas.style.height = `${window.innerHeight}px`;
+      for (const canvas of [canvasRef.current, previewRef.current]) {
+        if (!canvas) continue;
+        canvas.width = window.innerWidth * dpr;
+        canvas.height = window.innerHeight * dpr;
+        canvas.style.width = `${window.innerWidth}px`;
+        canvas.style.height = `${window.innerHeight}px`;
+      }
+      setSizeRevision((revision) => revision + 1);
     };
     resize();
     window.addEventListener("resize", resize);
     return () => window.removeEventListener("resize", resize);
   }, []);
 
-  // ─── Render loop ───
-  const render = useCallback(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext("2d");
-    const dpr = window.devicePixelRatio || 1;
-
-    // Clear
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-    // Background
-    const canvasBg =
-      getComputedStyle(document.documentElement)
-        .getPropertyValue("--color-canvas-bg")
-        .trim() || "#0f0f12";
-    ctx.fillStyle = canvasBg;
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-    // Apply viewport transform
-    ctx.setTransform(
-      viewport.scale * dpr,
-      0,
-      0,
-      viewport.scale * dpr,
-      viewport.offsetX * dpr,
-      viewport.offsetY * dpr
-    );
-
-    // Draw grid dots
-    if (showGrid) {
-      drawGrid(ctx, viewport, canvas.width / dpr, canvas.height / dpr);
-    }
-
-    // Draw all committed strokes
-    sortStrokesByZIndex(strokes).forEach((stroke) => {
-      drawStroke(ctx, stroke);
-
-      // Draw selection indicator
-      if (stroke.strokeId === selectedStrokeId) {
-        drawSelectionBox(ctx, stroke);
-      }
+  useEffect(() => {
+    let active = true;
+    Promise.allSettled(Object.values(BOARD_FONTS).map((font) => document.fonts.load(`16px ${font}`))).then(() => {
+      if (active) setSizeRevision((revision) => revision + 1);
     });
-
-    // Draw remote in-progress strokes
-    Object.values(remoteStrokes).forEach((stroke) => {
-      drawStroke(ctx, stroke);
-    });
-
-    // Draw local active stroke
-    if (activeStroke) {
-      drawStroke(ctx, activeStroke);
-    }
-
-    animFrameRef.current = requestAnimationFrame(render);
-  }, [viewport, strokes, activeStroke, remoteStrokes, selectedStrokeId, theme, showGrid]);
+    return () => { active = false; };
+  }, []);
 
   useEffect(() => {
-    animFrameRef.current = requestAnimationFrame(render);
-    return () => {
-      if (animFrameRef.current) {
-        cancelAnimationFrame(animFrameRef.current);
-      }
+    const canvas = canvasRef.current;
+    canvas.addEventListener("wheel", handleWheel, { passive: false });
+    return () => canvas.removeEventListener("wheel", handleWheel);
+  }, [handleWheel]);
+
+  const visibleBounds = useMemo(() => {
+    const dpr = window.devicePixelRatio || 1;
+    const left = -viewport.offsetX / viewport.scale;
+    const top = -viewport.offsetY / viewport.scale;
+    return { left, top,
+      right: left + (canvasRef.current?.width / dpr || window.innerWidth) / viewport.scale,
+      bottom: top + (canvasRef.current?.height / dpr || window.innerHeight) / viewport.scale,
     };
-  }, [render]);
+  }, [viewport, sizeRevision]);
+  const visibleStrokes = useMemo(() => queryStrokes(visibleBounds), [queryStrokes, visibleBounds]);
+  const selected = useMemo(() => selectedStrokeId && strokes.find((stroke) => stroke.strokeId === selectedStrokeId), [strokes, selectedStrokeId]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const images = new Map();
+    const background = PAPER_COLORS[paper];
+    let frame;
+    const render = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const ctx = prepareCanvas(canvasRef.current, viewport, background);
+        if (grid !== "off") drawGrid(ctx, visibleBounds, viewport.scale, paper, grid);
+        for (const stroke of visibleStrokes) {
+          if (stroke.strokeId !== editingTextId) drawStroke(ctx, stroke, images, background);
+        }
+      });
+    };
+    render();
+    const sources = new Set(visibleStrokes.filter((stroke) => stroke.type === "image" && typeof stroke.src === "string").map((stroke) => stroke.src));
+    const remaining = sources.values();
+    async function loadVisibleImages() {
+      for (const source of remaining) {
+        if (cancelled) return;
+        try {
+          const loaded = await loadBoardImage(source);
+          if (cancelled) return;
+          images.set(source, loaded);
+          render();
+        } catch {
+          // A missing image should not block rendering other elements.
+        }
+      }
+    }
+    for (let i = 0; i < Math.min(sources.size, 4); i++) void loadVisibleImages();
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(frame);
+    };
+  }, [viewport, paper, grid, visibleBounds, visibleStrokes, editingTextId]);
+
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      const ctx = prepareCanvas(previewRef.current, viewport);
+      const background = PAPER_COLORS[paper];
+      if (selected && selected.strokeId !== editingTextId) drawSelectionBox(ctx, selected, viewport.scale);
+      for (const stroke of Object.values(remoteStrokes)) drawStroke(ctx, stroke, undefined, background);
+      if (activeStroke) drawStroke(ctx, activeStroke, undefined, background);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [viewport, paper, selected, editingTextId, activeStroke, remoteStrokes, sizeRevision]);
+
+  useEffect(() => {
+    if (!canEdit) {
+      cancelPointer();
+      setTextInput(null);
+      setStickyEditId(null);
+      useCanvasStore.getState().setWorkshopMode(false);
+    }
+  }, [canEdit, cancelPointer, setStickyEditId, setTextInput]);
 
   // ─── Keyboard shortcuts ───
   useEffect(() => {
@@ -144,11 +224,13 @@ export default function Canvas({ socketEmitters, onShowShortcuts }) {
       )
         return;
 
-      if (e.code === "Space") {
+      if (e.code === "Space" && !e.target.closest?.("button, a")) {
         e.preventDefault();
         setSpacePressed(true);
         setSpaceDown(true);
       }
+
+      if (e.key === "Escape") useCanvasStore.getState().setWorkshopMode(false);
 
       // Tool shortcuts
       const shortcuts = {
@@ -164,8 +246,9 @@ export default function Canvas({ socketEmitters, onShowShortcuts }) {
         KeyE: "eraser",
         KeyH: "hand",
       };
-      if (!e.ctrlKey && !e.metaKey && shortcuts[e.code]) {
+      if (canEdit && !e.ctrlKey && !e.metaKey && shortcuts[e.code]) {
         useCanvasStore.getState().setTool(shortcuts[e.code]);
+        useCanvasStore.getState().setWorkshopMode(false);
       }
 
       if (e.key === "?" && !e.ctrlKey && !e.metaKey) {
@@ -180,12 +263,13 @@ export default function Canvas({ socketEmitters, onShowShortcuts }) {
       // Delete selected stroke
       if (
         (e.code === "Delete" || e.code === "Backspace") &&
-        selectedStrokeId
+        canEdit && selectedStrokeId
       ) {
         const stroke = strokes.find(
           (s) => s.strokeId === selectedStrokeId
         );
-        if (stroke) {
+        if (canEditElement(stroke)) {
+          e.preventDefault();
           useCanvasStore.getState().removeStroke(selectedStrokeId);
           useCanvasStore
             .getState()
@@ -209,78 +293,116 @@ export default function Canvas({ socketEmitters, onShowShortcuts }) {
       window.removeEventListener("keydown", handleKeyDown);
       window.removeEventListener("keyup", handleKeyUp);
     };
-  }, [selectedStrokeId, strokes, socketEmitters, setSpacePressed, onShowShortcuts]);
+  }, [selectedStrokeId, strokes, socketEmitters, setSpacePressed, onShowShortcuts, canEdit]);
 
   // ─── Mouse handlers with pan priority ───
   const onMouseDown = useCallback(
     (e) => {
-      if (!canEdit && tool !== "hand" && tool !== "select") return;
+      if (e.pointerType === "touch") {
+        const points = touchPointsRef.current;
+        points.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        e.currentTarget.setPointerCapture(e.pointerId);
+        if (points.size >= 2) {
+          if (!pinchRef.current) {
+            const [first, second] = points.values();
+            const rect = e.currentTarget.getBoundingClientRect();
+            const current = useCanvasStore.getState().viewport;
+            const x = (first.x + second.x) / 2 - rect.left;
+            const y = (first.y + second.y) / 2 - rect.top;
+            pinchRef.current = { anchor: screenToWorld(x, y, current), scale: current.scale,
+              distance: Math.max(1, Math.hypot(first.x - second.x, first.y - second.y)) };
+            pointerRef.current = null;
+            endPan();
+            setIsPanningUi(false);
+            cancelPointer();
+          }
+          return;
+        }
+      }
+      if (pointerRef.current !== null || ![0, 1].includes(e.button)) return;
+      pointerRef.current = e.pointerId;
+      e.currentTarget.setPointerCapture(e.pointerId);
+      publishCursor(e);
 
       // Middle click or space+left click → pan
       if (
         e.button === 1 ||
-        (e.button === 0 && (spacePressed.current || spaceDown || tool === "hand"))
+        (e.button === 0 && (spacePressed.current || spaceDown || tool === "hand" || !canEdit))
       ) {
         startPan(e);
         setIsPanningUi(true);
         return;
       }
 
-      handleMouseDown(e);
       if (useCanvasStore.getState().workshopMode) {
-        const rect = canvasRef.current?.getBoundingClientRect();
-        if (rect) {
-          const vp = useCanvasStore.getState().viewport;
-          const wx = (e.clientX - rect.left - vp.offsetX) / vp.scale;
-          const wy = (e.clientY - rect.top - vp.offsetY) / vp.scale;
-          handleStickyClick({ x: wx, y: wy });
-        }
+        handleStickyClick(getWorldPoint(e));
+        return;
       }
+      handleMouseDown(e);
     },
-    [tool, canEdit, spacePressed, spaceDown, startPan, handleMouseDown, handleStickyClick]
+    [tool, canEdit, spacePressed, spaceDown, startPan, endPan, cancelPointer, handleMouseDown, handleStickyClick, getWorldPoint, publishCursor]
   );
 
   const onMouseMove = useCallback(
     (e) => {
-      if (isPanning.current) {
-        movePan(e);
-        return;
-      }
-
-      handleMouseMove(e);
-
-      // Emit cursor position (throttled)
-      const now = Date.now();
-      if (now - cursorThrottleRef.current > 30) {
-        cursorThrottleRef.current = now;
-        const rect = canvasRef.current?.getBoundingClientRect();
-        if (rect) {
-          const vp = useCanvasStore.getState().viewport;
-          socketEmitters?.emitCursorMove?.({
-            x: (e.clientX - rect.left - vp.offsetX) / vp.scale,
-            y: (e.clientY - rect.top - vp.offsetY) / vp.scale,
-          });
+      if (e.pointerType === "touch" && touchPointsRef.current.has(e.pointerId)) {
+        const points = touchPointsRef.current;
+        points.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        const pinch = pinchRef.current;
+        if (pinch) {
+          if (points.size === 2) {
+            const [first, second] = points.values();
+            const rect = e.currentTarget.getBoundingClientRect();
+            const scale = clampScale(pinch.scale * Math.hypot(first.x - second.x, first.y - second.y) / pinch.distance);
+            useCanvasStore.getState().setViewport({ scale,
+              offsetX: (first.x + second.x) / 2 - rect.left - pinch.anchor.x * scale,
+              offsetY: (first.y + second.y) / 2 - rect.top - pinch.anchor.y * scale });
+          }
+          return;
         }
       }
+      if (pointerRef.current !== null && pointerRef.current !== e.pointerId) return;
+      if (isPanning.current) movePan(e);
+      else handleMouseMove(e);
+      publishCursor(e);
     },
-    [isPanning, movePan, handleMouseMove, socketEmitters]
+    [isPanning, movePan, handleMouseMove, publishCursor]
   );
 
   const onMouseUp = useCallback(
     (e) => {
+      if (e.pointerType === "touch") {
+        touchPointsRef.current.delete(e.pointerId);
+        if (touchPointsRef.current.size === 0) pinchRef.current = null;
+      }
+      if (pointerRef.current !== e.pointerId) return;
+      pointerRef.current = null;
+      publishCursor(e);
       if (isPanning.current) {
         endPan();
         setIsPanningUi(false);
         return;
       }
-      handleMouseUp(e);
+      if (canEdit) handleMouseUp(e);
     },
-    [isPanning, endPan, handleMouseUp]
+    [isPanning, endPan, handleMouseUp, canEdit, publishCursor]
   );
 
-  // ─── Double-click for sticky note editing ───
+  const onPointerCancel = (event) => {
+    touchPointsRef.current.delete(event.pointerId);
+    if (touchPointsRef.current.size === 0) pinchRef.current = null;
+    if (pointerRef.current !== event.pointerId) return;
+    pointerRef.current = null;
+    endPan();
+    setIsPanningUi(false);
+    cancelPointer();
+    parkCursor();
+  };
+
+  // Double-click an editable note or text element to update its contents.
   const onDoubleClick = useCallback(
     (e) => {
+      if (useCanvasStore.getState().workshopMode || useCanvasStore.getState().tool === "text") return;
       const rect = canvasRef.current?.getBoundingClientRect();
       if (!rect) return;
       const vp = useCanvasStore.getState().viewport;
@@ -288,18 +410,21 @@ export default function Canvas({ socketEmitters, onShowShortcuts }) {
       const wy = (e.clientY - rect.top - vp.offsetY) / vp.scale;
       const point = { x: wx, y: wy };
       const strokes = useCanvasStore.getState().strokes;
-      const hit = strokes.find(
-        (s) => s.type === "sticky" && isPointNearStroke(point, s, 5)
+      const hit = sortStrokesByZIndex(strokes).reverse().find(
+        (s) => ["sticky", "text"].includes(s.type) && isPointNearStroke(point, s, 5 / vp.scale)
       );
-      if (hit) {
-        setStickyEditId(hit.strokeId);
+      if (canEditElement(hit)) {
+        if (hit.type === "sticky") setStickyEditId(hit.strokeId);
+        else setTextInput(hit);
       }
     },
-    [setStickyEditId]
+    [setStickyEditId, setTextInput]
   );
 
   // ─── Cursor style ───
   const getCursorClass = () => {
+    if (workshopMode) return "cursor-pointer";
+    if (!canEdit) return isPanningUi ? "cursor-grabbing" : "cursor-grab";
     if (isPanningUi || spaceDown || tool === "hand")
       return isPanningUi ? "cursor-grabbing" : "cursor-grab";
     if (tool === "eraser") return "cursor-eraser";
@@ -313,28 +438,45 @@ export default function Canvas({ socketEmitters, onShowShortcuts }) {
       <input
         ref={fileInputRef}
         type="file"
-        accept="image/*"
+        accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
         className="hidden"
-        onChange={handleImageFile}
+        onChange={(event) => {
+          handleImageFile(event.target.files?.[0]);
+          event.target.value = "";
+        }}
       />
       <canvas
         ref={canvasRef}
         className={`absolute inset-0 ${getCursorClass()}`}
-        onMouseDown={onMouseDown}
-        onMouseMove={onMouseMove}
-        onMouseUp={onMouseUp}
-        onMouseLeave={onMouseUp}
+        style={{ touchAction: "none" }}
+        aria-label="Whiteboard canvas"
+        onPointerDown={onMouseDown}
+        onPointerMove={onMouseMove}
+        onPointerEnter={publishCursor}
+        onPointerLeave={() => { if (pointerRef.current === null) parkCursor(); }}
+        onPointerUp={onMouseUp}
+        onPointerCancel={onPointerCancel}
+        onLostPointerCapture={onPointerCancel}
+        onDragOver={(event) => { if (canEdit) event.preventDefault(); }}
+        onDrop={(event) => {
+          event.preventDefault();
+          const rect = event.currentTarget.getBoundingClientRect();
+          handleImageFile(event.dataTransfer.files[0], screenToWorld(event.clientX - rect.left, event.clientY - rect.top, viewport));
+        }}
         onDoubleClick={onDoubleClick}
-        onWheel={handleWheel}
         onContextMenu={(e) => e.preventDefault()}
         id="drawing-canvas"
       />
+      <canvas ref={previewRef} className="pointer-events-none absolute inset-0" aria-hidden="true" id="drawing-preview" />
 
-      {/* Text input overlay */}
-      {textInput?.visible && (
+      {canEdit && activeStroke?.type === "text" && activeStroke.bounds && (
+        <TextBoxPreview bounds={activeStroke.bounds} viewport={viewport} />
+      )}
+      {canEdit && textInput && (
         <TextInputOverlay
-          x={textInput.x}
-          y={textInput.y}
+          key={textInput.strokeId || "new"}
+          draft={textInput}
+          paper={PAPER_COLORS[paper]}
           viewport={viewport}
           onSubmit={handleTextSubmit}
           onCancel={() => setTextInput(null)}
@@ -343,12 +485,12 @@ export default function Canvas({ socketEmitters, onShowShortcuts }) {
 
       {/* Remote collaboration overlays */}
       <UserCursors />
-      <RemoteDrawingLabels />
 
       {/* Sticky note text editing overlay */}
-      {stickyEditId && (
+      {canEdit && stickyEditId && (
         <StickyEditOverlay
           strokeId={stickyEditId}
+          key={stickyEditId}
           viewport={viewport}
           onClose={() => setStickyEditId(null)}
           socketEmitters={socketEmitters}
@@ -360,51 +502,92 @@ export default function Canvas({ socketEmitters, onShowShortcuts }) {
   );
 }
 
-// ─── Text Input Overlay ───
-function TextInputOverlay({ x, y, viewport, onSubmit, onCancel }) {
-  const [text, setText] = useState("");
-  const inputRef = useRef(null);
+function prepareCanvas(canvas, viewport, background) {
+  const ctx = canvas.getContext("2d");
+  const dpr = window.devicePixelRatio || 1;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  if (background) {
+    ctx.fillStyle = background;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+  } else {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+  }
+  ctx.setTransform(viewport.scale * dpr, 0, 0, viewport.scale * dpr, viewport.offsetX * dpr, viewport.offsetY * dpr);
+  return ctx;
+}
 
-  useEffect(() => {
-    inputRef.current?.focus();
+function TextBoxPreview({ bounds, viewport }) {
+  const { x, y } = worldToScreen(bounds.x, bounds.y, viewport);
+  return <div className="text-box-preview" aria-hidden="true" style={{
+    left: x, top: y, width: bounds.w * viewport.scale, height: bounds.h * viewport.scale,
+  }} />;
+}
+
+function TextInputOverlay({ draft, paper, viewport, onSubmit, onCancel }) {
+  const [text, setText] = useState(draft.text || "");
+  const inputRef = useRef(null);
+  const finished = useRef(false);
+  const strokeColor = useCanvasStore((state) => state.strokeColor);
+  const fontFamily = useCanvasStore((state) => state.fontFamily);
+
+  useLayoutEffect(() => {
+    const input = inputRef.current;
+    input.focus({ preventScroll: true });
+    input.setSelectionRange(input.value.length, input.value.length);
   }, []);
 
+  function finish(save) {
+    if (finished.current) return;
+    finished.current = true;
+    if (save && text.trim()) onSubmit(text);
+    else onCancel();
+  }
+
   const handleKeyDown = (e) => {
+    if (e.nativeEvent.isComposing) return;
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
-      onSubmit(text);
+      finish(true);
     }
     if (e.key === "Escape") {
-      onCancel();
+      e.stopPropagation();
+      finish(false);
     }
   };
 
-  const screenX = x * viewport.scale + viewport.offsetX;
-  const screenY = y * viewport.scale + viewport.offsetY;
+  const frame = draft.bounds || draft.position;
+  const { x, y } = worldToScreen(frame.x, frame.y, viewport);
+  const fontSize = Math.max(12, (draft.fontSize || 16) * viewport.scale);
+  const padding = draft.bounds ? TEXT_BOX_PADDING * viewport.scale : 4;
+  const contentBounds = draft.strokeId && getStrokeBounds(draft);
+  const reservedWidth = (draft.bounds?.w || contentBounds?.w || 0) * viewport.scale;
+  const reservedHeight = (contentBounds?.h || draft.bounds?.h || 0) * viewport.scale;
+  const width = Math.min(window.innerWidth - 16, Math.max(draft.bounds ? 56 : 240, reservedWidth));
+  const height = Math.min(window.innerHeight - 16, Math.max(44, reservedHeight));
 
   return (
     <textarea
       ref={inputRef}
       value={text}
+      maxLength={5000}
+      aria-label="Board text"
+      wrap={draft.bounds ? "soft" : "off"}
       onChange={(e) => setText(e.target.value)}
       onKeyDown={handleKeyDown}
-      onBlur={() => {
-        if (text.trim()) onSubmit(text);
-        else onCancel();
-      }}
-      className="absolute z-30 outline-none resize-none rounded-lg p-2"
+      onBlur={() => finish(true)}
+      className="board-text-input"
       style={{
-        left: `${screenX}px`,
-        top: `${screenY}px`,
-        color: useCanvasStore.getState().strokeColor,
-        fontSize: `${Math.max(14, 16 * viewport.scale)}px`,
-        fontFamily: "Inter, sans-serif",
-        minWidth: "150px",
-        minHeight: "40px",
-        background: "var(--color-glass-strong-bg)",
-        border: "2px solid var(--color-accent-emerald)",
-        backdropFilter: "blur(10px)",
-        boxShadow: "0 4px 16px rgba(0,0,0,0.15)",
+        left: Math.max(8, Math.min(x - (draft.bounds ? 0 : padding), window.innerWidth - width - 8)),
+        top: Math.max(8, Math.min(y - (draft.bounds ? 0 : padding), window.innerHeight - height - 8)),
+        width,
+        height,
+        padding,
+        color: inkColor(draft.strokeId ? draft.style?.color : strokeColor, paper),
+        fontSize,
+        lineHeight: TEXT_LINE_HEIGHT,
+        fontFamily: BOARD_FONTS[draft.strokeId ? draft.fontFamily || "sans" : fontFamily],
+        background: paper,
+        overflowWrap: draft.bounds ? "anywhere" : undefined,
       }}
       placeholder="Type here..."
       id="text-input-overlay"
@@ -413,87 +596,56 @@ function TextInputOverlay({ x, y, viewport, onSubmit, onCancel }) {
 }
 
 // ─── Grid Drawing ───
-function drawGrid(ctx, viewport, screenW, screenH) {
-  const gridSize = 40;
-  const dotSize = 1.5;
-
-  if (viewport.scale < 0.3) return;
-
-  const gridColor =
-    getComputedStyle(document.documentElement)
-      .getPropertyValue("--color-grid-dot")
-      .trim() || "rgba(255, 255, 255, 0.1)";
-  ctx.fillStyle = gridColor;
-
-  const startX =
-    Math.floor((-viewport.offsetX / viewport.scale - screenW) / gridSize) *
-    gridSize;
-  const startY =
-    Math.floor((-viewport.offsetY / viewport.scale - screenH) / gridSize) *
-    gridSize;
-  const endX = startX + (screenW / viewport.scale) * 3;
-  const endY = startY + (screenH / viewport.scale) * 3;
-
-  for (let x = startX; x < endX; x += gridSize) {
-    for (let y = startY; y < endY; y += gridSize) {
-      ctx.fillRect(x - dotSize / 2, y - dotSize / 2, dotSize, dotSize);
-    }
+function drawGrid(ctx, bounds, scale, paper, grid) {
+  const { left, top, right, bottom } = bounds;
+  const step = gridStep(scale);
+  const x0 = Math.ceil(left / step) * step;
+  const y0 = Math.ceil(top / step) * step;
+  if (grid === "lines") {
+    ctx.beginPath();
+    ctx.lineWidth = 1 / scale;
+    ctx.strokeStyle = paper === "black" ? "#292b35" : "#e7e8ee";
+    for (let x = x0; x <= right; x += step) { ctx.moveTo(x, top); ctx.lineTo(x, bottom); }
+    for (let y = y0; y <= bottom; y += step) { ctx.moveTo(left, y); ctx.lineTo(right, y); }
+    ctx.stroke();
+    return;
+  }
+  ctx.fillStyle = paper === "black" ? "#464957" : "#d0d2df";
+  const size = 1.75 / scale;
+  for (let x = x0; x <= right; x += step) {
+    for (let y = y0; y <= bottom; y += step) ctx.fillRect(x - size / 2, y - size / 2, size, size);
   }
 }
 
 // ─── Selection Box ───
-function drawSelectionBox(ctx, stroke) {
-  let minX, minY, maxX, maxY;
-
-  if (stroke.type === "pen" && stroke.points) {
-    minX = Math.min(...stroke.points.map((p) => p.x));
-    minY = Math.min(...stroke.points.map((p) => p.y));
-    maxX = Math.max(...stroke.points.map((p) => p.x));
-    maxY = Math.max(...stroke.points.map((p) => p.y));
-  } else if (stroke.bounds) {
-    minX = stroke.bounds.x;
-    minY = stroke.bounds.y;
-    maxX = stroke.bounds.x + stroke.bounds.w;
-    maxY = stroke.bounds.y + stroke.bounds.h;
-  } else if (stroke.start && stroke.end) {
-    minX = Math.min(stroke.start.x, stroke.end.x);
-    minY = Math.min(stroke.start.y, stroke.end.y);
-    maxX = Math.max(stroke.start.x, stroke.end.x);
-    maxY = Math.max(stroke.start.y, stroke.end.y);
-  } else if (stroke.position) {
-    minX = stroke.position.x;
-    minY = stroke.position.y;
-    maxX = stroke.position.x + 200;
-    maxY = stroke.position.y + 30;
-  } else {
-    return;
-  }
-
-  const pad = 8;
+function drawSelectionBox(ctx, stroke, scale) {
+  const bounds = getStrokeBounds(stroke, ctx);
+  if (!bounds) return;
+  const { x, y, w, h } = bounds;
+  const canResize = stroke.bounds || stroke.type === "triangle";
+  const pad = canResize ? 0 : 5 / scale;
   ctx.strokeStyle = "#4f8cff";
-  ctx.lineWidth = 1.5;
-  ctx.setLineDash([5, 5]);
-  ctx.strokeRect(
-    minX - pad,
-    minY - pad,
-    maxX - minX + pad * 2,
-    maxY - minY + pad * 2
-  );
+  ctx.lineWidth = 1.5 / scale;
+  ctx.setLineDash([5 / scale, 5 / scale]);
+  ctx.strokeRect(x - pad, y - pad, w + pad * 2, h + pad * 2);
   ctx.setLineDash([]);
+  if (canResize) {
+    const size = 8 / scale;
+    ctx.fillStyle = "#4f8cff";
+    ctx.fillRect(x + w - size / 2, y + h - size / 2, size, size);
+  }
 }
 
 // ─── Sticky Note Edit Overlay ───
 function StickyEditOverlay({ strokeId, viewport, onClose, socketEmitters }) {
-  const [text, setText] = useState("");
-  const inputRef = useRef(null);
   const stroke = useCanvasStore((s) => s.strokes.find((st) => st.strokeId === strokeId));
+  const [text, setText] = useState(() => stroke?.text || "");
+  const inputRef = useRef(null);
+  const finished = useRef(false);
 
   useEffect(() => {
-    if (stroke) {
-      setText(stroke.text || "");
-    }
-    setTimeout(() => inputRef.current?.focus(), 50);
-  }, [strokeId]); // eslint-disable-line
+    inputRef.current?.focus();
+  }, []);
 
   if (!stroke || !stroke.bounds) {
     return null;
@@ -505,9 +657,10 @@ function StickyEditOverlay({ strokeId, viewport, onClose, socketEmitters }) {
   const screenH = stroke.bounds.h * viewport.scale;
 
   const handleSave = () => {
-    const finalText = text.trim() || "Sticky note";
-    useCanvasStore.getState().updateStroke(strokeId, { text: finalText });
-    socketEmitters?.emitStrokeUpdate?.(strokeId, { text: finalText });
+    if (finished.current) return;
+    finished.current = true;
+    const finalText = text.trim();
+    if (finalText !== (stroke.text || "")) updateElement(stroke, { text: finalText }, socketEmitters.emitStrokeUpdate);
     onClose();
   };
 
@@ -518,7 +671,8 @@ function StickyEditOverlay({ strokeId, viewport, onClose, socketEmitters }) {
       handleSave();
     }
     if (e.key === "Escape") {
-      handleSave();
+      finished.current = true;
+      onClose();
     }
   };
 
@@ -526,6 +680,8 @@ function StickyEditOverlay({ strokeId, viewport, onClose, socketEmitters }) {
     <textarea
       ref={inputRef}
       value={text}
+      aria-label="Sticky note text"
+      maxLength={5000}
       onChange={(e) => setText(e.target.value)}
       onKeyDown={handleKeyDown}
       onBlur={handleSave}
@@ -538,7 +694,7 @@ function StickyEditOverlay({ strokeId, viewport, onClose, socketEmitters }) {
         background: stroke.style?.fillColor || "#fef08a",
         color: "#1e293b",
         fontSize: `${Math.max(12, 14 * viewport.scale)}px`,
-        fontFamily: "Inter, sans-serif",
+        fontFamily: BOARD_FONTS[stroke.fontFamily] || BOARD_FONTS.sans,
         border: "2px solid rgba(0,0,0,0.2)",
       }}
       placeholder="Type your note..."

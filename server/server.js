@@ -1,105 +1,80 @@
-require("dotenv").config();
-const express = require("express");
-const cors = require("cors");
-const helmet = require("helmet");
-const rateLimit = require("express-rate-limit");
-const http = require("http");
+require("dotenv").config({ quiet: true });
+if (!process.env.CLIENT_URL && process.env.RENDER_EXTERNAL_URL) process.env.CLIENT_URL = process.env.RENDER_EXTERNAL_URL;
+const path = require("node:path");
 const mongoose = require("mongoose");
-const { Server } = require("socket.io");
 const connectDB = require("./config/db");
-const setupSocket = require("./sockets");
+const { createApplication } = require("./app");
+const Board = require("./models/Board");
+const Stroke = require("./models/Stroke");
+const Session = require("./models/Session");
+const User = require("./models/User");
+const BoardEvent = require("./models/BoardEvent");
+const EmailChallenge = require("./models/EmailChallenge");
 
-const authRoutes = require("./routes/auth");
-const oauthRoutes = require("./routes/oauth");
-const boardRoutes = require("./routes/boards");
-const shareRoutes = require("./routes/share");
-
-const requiredEnv = ["MONGODB_URL", "JWT_SECRET"];
-for (const key of requiredEnv) {
-  if (!process.env[key]) {
-    console.error(`Missing required environment variable: ${key}`);
-    process.exit(1);
-  }
-}
-
-const CLIENT_URL = process.env.CLIENT_URL || "http://localhost:5173";
-
-const app = express();
-const server = http.createServer(app);
-
-const io = new Server(server, {
-  cors: {
-    origin: CLIENT_URL,
-    methods: ["GET", "POST"],
-  },
+const port = Number(process.env.PORT || 5000);
+const host = process.env.HOST || undefined;
+const production = process.env.NODE_ENV === "production";
+const distributed = process.env.DISTRIBUTED_BOARD_SYNC === "true";
+let shuttingDown = false;
+const redis = [];
+const { app, server, io, boardFeed } = createApplication({
+  distributed,
+  staticDir: production ? path.resolve(__dirname, "../client/dist") : undefined,
+  isReady: () => !shuttingDown && redis.every((client) => client.isReady),
 });
-
-app.set("io", io);
-
-app.use(helmet({ crossOriginResourcePolicy: { policy: "cross-origin" } }));
-app.use(cors({ origin: CLIENT_URL, credentials: true }));
-app.use(express.json({ limit: "10mb" }));
-
-const authLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 30,
-  message: { message: "Too many requests, please try again later" },
-});
-
-app.get("/api/health", (req, res) => {
-  const dbOk = mongoose.connection.readyState === 1;
-  res.status(dbOk ? 200 : 503).json({
-    ok: dbOk,
-    message: dbOk ? "Server is running" : "Database disconnected",
-    db: dbOk ? "connected" : "disconnected",
-  });
-});
-
-app.use("/api/auth", authLimiter, authRoutes);
-app.use("/api/auth", oauthRoutes);
-app.use("/api/boards", boardRoutes);
-app.use("/api/share", shareRoutes);
-
-app.use((req, res) => {
-  res.status(404).json({ message: "Not found" });
-});
-
-app.use((err, req, res, _next) => {
-  console.error("Unhandled error:", err);
-  res.status(500).json({ message: "Server error" });
-});
-
-setupSocket(io);
-
-const PORT = process.env.PORT || 5000;
 
 async function start() {
-  await connectDB();
-
-  if (process.env.REDIS_URL) {
-    try {
-      const { createAdapter } = require("@socket.io/redis-adapter");
-      const { createClient } = require("redis");
-      const pub = createClient({ url: process.env.REDIS_URL });
-      const sub = pub.duplicate();
-      await pub.connect();
-      await sub.connect();
-      io.adapter(createAdapter(pub, sub));
-      console.log("Redis adapter enabled — ready for multiple server instances");
-    } catch (err) {
-      console.warn("Redis adapter failed, running single-instance mode:", err.message);
-    }
+  if (!process.env.MONGODB_URL) throw new Error("MONGODB_URL is required");
+  if (production && !process.env.CLIENT_URL?.startsWith("https://")) throw new Error("Production CLIENT_URL requires HTTPS");
+  if (process.env.GOOGLE_CLIENT_ID && (!process.env.JWT_SECRET || !process.env.GOOGLE_CLIENT_SECRET)) {
+    throw new Error("Google sign-in requires GOOGLE_CLIENT_SECRET and JWT_SECRET");
   }
 
-  server.listen(PORT, () => {
-    console.log(`Server is running on port ${PORT}`);
-    console.log(`Socket.IO ready on port ${PORT}`);
-  });
+  await connectDB();
+  await Promise.all([Board.init(), Stroke.init(), Session.init(), User.init(), EmailChallenge.init()]);
+  if (boardFeed) await BoardEvent.init();
+
+  if (process.env.REDIS_URL) {
+    const { createAdapter } = require("@socket.io/redis-adapter");
+    const { createClient } = require("redis");
+    const pub = createClient({ url: process.env.REDIS_URL, socket: { reconnectStrategy: (attempt) => attempt < 5 ? 500 : false } });
+    const sub = pub.duplicate();
+    redis.push(pub, sub);
+    for (const client of redis) client.on("error", (error) => console.error("Redis error:", error.message));
+    await Promise.all(redis.map((client) => client.connect()));
+    io.adapter(createAdapter(pub, sub));
+  }
+
+  if (boardFeed) await boardFeed.start();
+  server.listen(port, host, () => console.log(`Whiteboard server listening on ${server.address().port}`));
 }
 
-start();
+async function shutdown() {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  const deadline = setTimeout(() => process.exit(1), 10000);
+  deadline.unref();
+  await boardFeed?.stop();
+  await io.close();
+  for (const client of redis) if (client.isOpen) client.destroy();
+  await mongoose.disconnect();
+  clearTimeout(deadline);
+}
 
-process.on("SIGTERM", () => {
-  console.log("SIGTERM received, shutting down...");
-  server.close(() => process.exit(0));
+for (const signal of ["SIGINT", "SIGTERM"]) {
+  process.on(signal, () => shutdown().catch((error) => {
+    console.error("Shutdown failed:", error.message);
+    process.exitCode = 1;
+  }));
+}
+
+server.on("error", (error) => {
+  console.error("HTTP server failed:", error.message);
+  process.exitCode = 1;
+  shutdown().catch(() => process.exit(1));
+});
+start().catch((error) => {
+  console.error("Startup failed:", error.message);
+  process.exitCode = 1;
+  shutdown().catch(() => process.exit(1));
 });

@@ -1,13 +1,11 @@
 import { create } from "zustand";
 
-function getDefaultStrokeColor() {
-  if (typeof document !== "undefined") {
-    const v = getComputedStyle(document.documentElement)
-      .getPropertyValue("--color-default-stroke")
-      .trim();
-    if (v) return v;
-  }
-  return "#ffffff";
+function readPreference(key) {
+  try { return globalThis.localStorage?.getItem(key); } catch { return null; }
+}
+
+function savePreference(key, value) {
+  try { globalThis.localStorage?.setItem(key, value); } catch { /* Keep the active preference in memory. */ }
 }
 
 const useCanvasStore = create((set, get) => ({
@@ -16,22 +14,29 @@ const useCanvasStore = create((set, get) => ({
   setTool: (tool) => set({ tool }),
 
   // Stroke style
-  strokeColor: getDefaultStrokeColor(),
+  strokeColor: "auto",
   strokeWidth: 2,
   opacity: 1,
   fillColor: "transparent",
   strokeStyle: "solid", // solid | dashed | dotted
-  showGrid: true,
+  fontFamily: "sans",
+  setFontFamily: (fontFamily) => set({ fontFamily }),
+  paper: readPreference("wb_paper") === "black" ? "black" : "white",
+  grid: ["dots", "lines", "off"].includes(readPreference("wb_grid")) ? readPreference("wb_grid") : "lines",
+  setPaper: (paper) => { savePreference("wb_paper", paper); set({ paper }); },
+  setGrid: (grid) => { savePreference("wb_grid", grid); set({ grid }); },
   setStrokeColor: (color) => set({ strokeColor: color }),
   setStrokeWidth: (width) => set({ strokeWidth: width }),
   setOpacity: (opacity) => set({ opacity }),
   setFillColor: (fillColor) => set({ fillColor }),
   setStrokeStyle: (strokeStyle) => set({ strokeStyle }),
-  toggleShowGrid: () => set((s) => ({ showGrid: !s.showGrid })),
-  smartShapeEnabled: true,
+  smartShapeEnabled: readPreference("wb_auto_shapes") !== "off",
   workshopMode: false,
   followUserId: null,
-  setSmartShapeEnabled: (v) => set({ smartShapeEnabled: v }),
+  setSmartShapeEnabled: (enabled) => {
+    savePreference("wb_auto_shapes", enabled ? "on" : "off");
+    set({ smartShapeEnabled: enabled });
+  },
   setWorkshopMode: (v) => set({ workshopMode: v }),
   setFollowUserId: (id) => set({ followUserId: id }),
 
@@ -43,7 +48,11 @@ const useCanvasStore = create((set, get) => ({
   // Strokes
   strokes: [],
   setStrokes: (strokes) => set({ strokes }),
-  addStroke: (stroke) => set((s) => ({ strokes: [...s.strokes, stroke] })),
+  addStroke: (stroke) => set((s) => ({
+    strokes: s.strokes.some((element) => element.strokeId === stroke.strokeId)
+      ? s.strokes.map((element) => element.strokeId === stroke.strokeId ? stroke : element)
+      : [...s.strokes, stroke],
+  })),
   removeStroke: (strokeId) =>
     set((s) => ({
       strokes: s.strokes.filter((st) => st.strokeId !== strokeId),
@@ -54,34 +63,16 @@ const useCanvasStore = create((set, get) => ({
         st.strokeId === strokeId ? { ...st, ...updates } : st
       ),
     })),
-  bringToFront: (strokeId) =>
-    set((s) => {
-      const maxZ = Math.max(0, ...s.strokes.map((st) => st.zIndex ?? 0));
-      return {
-        strokes: s.strokes.map((st) =>
-          st.strokeId === strokeId ? { ...st, zIndex: maxZ + 1 } : st
-        ),
-      };
-    }),
-  sendToBack: (strokeId) =>
-    set((s) => {
-      const minZ = Math.min(0, ...s.strokes.map((st) => st.zIndex ?? 0));
-      return {
-        strokes: s.strokes.map((st) =>
-          st.strokeId === strokeId ? { ...st, zIndex: minZ - 1 } : st
-        ),
-      };
-    }),
-
   // Currently drawing stroke
   activeStroke: null,
   setActiveStroke: (stroke) => set({ activeStroke: stroke }),
 
   // Remote active strokes (from other users)
   remoteStrokes: {},
-  setRemoteStroke: (strokeId, stroke) =>
+  setRemoteStroke: (strokeId, stroke, cursor) =>
     set((s) => ({
       remoteStrokes: { ...s.remoteStrokes, [strokeId]: stroke },
+      ...(cursor && { remoteCursors: { ...s.remoteCursors, [cursor.cursorId]: cursor } }),
     })),
   removeRemoteStroke: (strokeId) =>
     set((s) => {
@@ -97,9 +88,10 @@ const useCanvasStore = create((set, get) => ({
   boardId: null,
   boardName: "Untitled Board",
   isOwner: false,
-  canEdit: true,
+  canEdit: false,
+  connectionError: null,
   shareMode: "private",
-  shareId: null,
+  shareLinks: {},
   setBoardInfo: (info) => set(info),
 
   resetCanvasState: () =>
@@ -112,14 +104,18 @@ const useCanvasStore = create((set, get) => ({
       undoStack: [],
       redoStack: [],
       connectedUsers: [],
+      followUserId: null,
+      workshopMode: false,
+      tool: "pen",
       viewport: { offsetX: 0, offsetY: 0, scale: 1 },
-      saveStatus: "saved",
+      saveStatus: "connecting",
+      connectionError: null,
       boardId: null,
       boardName: "Untitled Board",
       isOwner: false,
-      canEdit: true,
+      canEdit: false,
       shareMode: "private",
-      shareId: null,
+      shareLinks: {},
     }),
 
   // Connected users
@@ -128,13 +124,13 @@ const useCanvasStore = create((set, get) => ({
 
   // Remote cursors
   remoteCursors: {},
-  setRemoteCursor: (userId, cursor) =>
+  setRemoteCursor: (cursorId, cursor) =>
     set((s) => ({
-      remoteCursors: { ...s.remoteCursors, [userId]: cursor },
+      remoteCursors: { ...s.remoteCursors, [cursorId]: cursor },
     })),
-  removeRemoteCursor: (userId) =>
+  removeRemoteCursor: (cursorId) =>
     set((s) => {
-      const { [userId]: _, ...rest } = s.remoteCursors;
+      const { [cursorId]: _, ...rest } = s.remoteCursors;
       return { remoteCursors: rest };
     }),
 

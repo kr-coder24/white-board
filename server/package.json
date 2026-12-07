@@ -2,24 +2,33 @@
   "name": "server",
   "version": "1.0.0",
   "description": "",
-  "main": "index.js",
+  "main": "server.js",
+  "engines": {
+    "node": ">=22.12.0"
+  },
   "scripts": {
     "dev": "node --watch server.js",
     "start": "node server.js",
-    "test": "jest --forceExit"
+    "test": "jest",
+    "test:integration": "node --test test-integration/*.js",
+    "test:load": "node test-load/collaboration.js",
+    "assets:migrate": "node scripts/migrateBoardImages.js"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "type": "commonjs",
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1189.0",
     "@socket.io/redis-adapter": "^8.3.0",
     "bcryptjs": "^3.0.3",
+    "cheerio": "^1.2.0",
     "cors": "^2.8.6",
     "dotenv": "^17.3.1",
     "express": "^5.2.1",
     "express-rate-limit": "^8.5.2",
     "helmet": "^8.2.0",
+    "ipaddr.js": "^2.5.0",
     "jsonwebtoken": "^9.0.3",
     "mongoose": "^9.3.3",
     "nanoid": "^3.3.12",
@@ -30,6 +39,7 @@
   },
   "devDependencies": {
     "jest": "^30.4.2",
+    "socket.io-client": "^4.8.4",
     "supertest": "^7.2.2"
   }
 }

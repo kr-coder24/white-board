@@ -1,7 +1,6 @@
 import { useNavigate } from "react-router-dom";
 import { Pencil, Users, Zap, Share2, ArrowRight } from "lucide-react";
 import useAuthStore from "../store/authStore";
-import ThemeToggle from "../components/ThemeToggle/ThemeToggle";
 
 export default function LandingPage() {
   const navigate = useNavigate();
@@ -47,9 +46,6 @@ export default function LandingPage() {
       className="h-full overflow-auto relative"
       style={{ background: "var(--color-bg-primary)" }}
     >
-      <div className="absolute top-4 right-4 z-10">
-        <ThemeToggle />
-      </div>
       {/* Animated Background Orb */}
       <div
         className="absolute top-[-10%] left-[-10%] w-[50%] h-[50%] rounded-full opacity-20 pointer-events-none animate-pulse-glow"

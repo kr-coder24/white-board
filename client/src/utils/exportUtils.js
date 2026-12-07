@@ -1,155 +1,154 @@
-import { drawStroke } from "./drawingUtils";
+import { drawStroke, getStrokeBounds, getTextLayout, loadBoardImage, penSegments, sortStrokesByZIndex, stickyLines } from "./drawingUtils";
+import { BOARD_FONTS, inkColor } from "./boardAppearance";
+import { portableImages } from "./boardImages";
 
-// Export the canvas as PNG
-export function exportAsPng(strokes, options = {}) {
-  const { padding = 50, background = "#0f0f12" } = options;
+const PORTABLE_FIELDS = ["strokeId", "type", "style", "points", "breaks", "bounds", "start", "end", "text", "position", "fontSize", "fontFamily", "zIndex", "src"];
 
-  if (!strokes || strokes.length === 0) {
-    alert("Nothing to export");
-    return;
+function download(blob, name, extension) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.download = `${name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_") || "whiteboard"}.${extension}`;
+  link.href = url;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function boardBounds(strokes, ctx) {
+  let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+  for (const stroke of strokes) {
+    const bounds = getStrokeBounds(stroke, ctx);
+    if (!bounds) continue;
+    const pad = Math.max(24, (stroke.style?.width || 1) * 4);
+    left = Math.min(left, bounds.x - pad);
+    top = Math.min(top, bounds.y - pad);
+    right = Math.max(right, bounds.x + bounds.w + pad);
+    bottom = Math.max(bottom, bounds.y + bounds.h + pad);
   }
+  if (!Number.isFinite(left + top + right + bottom)) throw new Error("Nothing to export");
+  return { x: left, y: top, w: Math.ceil(right - left), h: Math.ceil(bottom - top) };
+}
 
-  // Calculate bounding box
-  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-
-  strokes.forEach((stroke) => {
-    if (stroke.type === "pen" && stroke.points) {
-      stroke.points.forEach((p) => {
-        minX = Math.min(minX, p.x);
-        minY = Math.min(minY, p.y);
-        maxX = Math.max(maxX, p.x);
-        maxY = Math.max(maxY, p.y);
-      });
-    } else if (stroke.bounds) {
-      minX = Math.min(minX, stroke.bounds.x);
-      minY = Math.min(minY, stroke.bounds.y);
-      maxX = Math.max(maxX, stroke.bounds.x + stroke.bounds.w);
-      maxY = Math.max(maxY, stroke.bounds.y + stroke.bounds.h);
-    } else if (stroke.start && stroke.end) {
-      minX = Math.min(minX, stroke.start.x, stroke.end.x);
-      minY = Math.min(minY, stroke.start.y, stroke.end.y);
-      maxX = Math.max(maxX, stroke.start.x, stroke.end.x);
-      maxY = Math.max(maxY, stroke.start.y, stroke.end.y);
-    } else if (stroke.position) {
-      minX = Math.min(minX, stroke.position.x);
-      minY = Math.min(minY, stroke.position.y);
-      maxX = Math.max(maxX, stroke.position.x + 200);
-      maxY = Math.max(maxY, stroke.position.y + 30);
-    }
-  });
-
-  const width = maxX - minX + padding * 2;
-  const height = maxY - minY + padding * 2;
-
+export async function exportAsPng(strokes, boardName, background) {
   const canvas = document.createElement("canvas");
-  canvas.width = width;
-  canvas.height = height;
   const ctx = canvas.getContext("2d");
-
-  // Background
-  ctx.fillStyle = background;
-  ctx.fillRect(0, 0, width, height);
-
-  // Translate to center
-  ctx.translate(-minX + padding, -minY + padding);
-
-  // Draw all strokes
-  strokes.forEach((stroke) => drawStroke(ctx, stroke));
-
-  // Download
-  const link = document.createElement("a");
-  link.download = "whiteboard-export.png";
-  link.href = canvas.toDataURL("image/png");
-  link.click();
-}
-
-// Export as JSON
-export function exportAsJson(strokes, boardName = "whiteboard") {
-  const data = JSON.stringify({ name: boardName, strokes, exportedAt: new Date().toISOString() }, null, 2);
-  const blob = new Blob([data], { type: "application/json" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.download = `${boardName}.json`;
-  link.href = url;
-  link.click();
-  URL.revokeObjectURL(url);
-}
-
-export function exportAsSvg(strokes, boardName = "whiteboard") {
-  if (!strokes?.length) {
-    alert("Nothing to export");
-    return;
+  const bounds = boardBounds(strokes, ctx);
+  if (bounds.w * bounds.h > 24_000_000 || Math.max(bounds.w, bounds.h) > 8192) {
+    throw new Error("This board is too large for PNG. Export SVG or JSON instead.");
   }
-
-  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-  strokes.forEach((stroke) => {
-    if (stroke.points) stroke.points.forEach((p) => {
-      minX = Math.min(minX, p.x); minY = Math.min(minY, p.y);
-      maxX = Math.max(maxX, p.x); maxY = Math.max(maxY, p.y);
-    });
-    if (stroke.bounds) {
-      minX = Math.min(minX, stroke.bounds.x);
-      minY = Math.min(minY, stroke.bounds.y);
-      maxX = Math.max(maxX, stroke.bounds.x + stroke.bounds.w);
-      maxY = Math.max(maxY, stroke.bounds.y + stroke.bounds.h);
-    }
-    if (stroke.start && stroke.end) {
-      minX = Math.min(minX, stroke.start.x, stroke.end.x);
-      minY = Math.min(minY, stroke.start.y, stroke.end.y);
-      maxX = Math.max(maxX, stroke.start.x, stroke.end.x);
-      maxY = Math.max(maxY, stroke.start.y, stroke.end.y);
-    }
-  });
-
-  const pad = 40;
-  const w = maxX - minX + pad * 2;
-  const h = maxY - minY + pad * 2;
-  const color = (s) => s?.style?.color || "#ffffff";
-
-  let body = "";
-  strokes.forEach((s) => {
-    const c = color(s);
-    const sw = s.style?.width || 2;
-    if (s.type === "line" || s.type === "arrow") {
-      body += `<line x1="${s.start.x - minX + pad}" y1="${s.start.y - minY + pad}" x2="${s.end.x - minX + pad}" y2="${s.end.y - minY + pad}" stroke="${c}" stroke-width="${sw}" />`;
-    } else if (s.type === "rect" && s.bounds) {
-      body += `<rect x="${s.bounds.x - minX + pad}" y="${s.bounds.y - minY + pad}" width="${s.bounds.w}" height="${s.bounds.h}" stroke="${c}" stroke-width="${sw}" fill="none" />`;
-    } else if (s.type === "ellipse" && s.bounds) {
-      body += `<ellipse cx="${s.bounds.x - minX + pad + s.bounds.w / 2}" cy="${s.bounds.y - minY + pad + s.bounds.h / 2}" rx="${Math.abs(s.bounds.w / 2)}" ry="${Math.abs(s.bounds.h / 2)}" stroke="${c}" stroke-width="${sw}" fill="none" />`;
-    }
-  });
-
-  const svg = `<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><rect width="100%" height="100%" fill="#0f0f12"/>${body}</svg>`;
-  const blob = new Blob([svg], { type: "image/svg+xml" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.download = `${boardName}.svg`;
-  link.href = url;
-  link.click();
-  URL.revokeObjectURL(url);
+  const images = new Map();
+  const sources = new Set(strokes.filter((stroke) => stroke.type === "image").map((stroke) => stroke.src));
+  await Promise.all([...sources].map(async (src) => images.set(src, await loadBoardImage(src))));
+  canvas.width = bounds.w;
+  canvas.height = bounds.h;
+  ctx.fillStyle = background;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.translate(-bounds.x, -bounds.y);
+  for (const stroke of sortStrokesByZIndex(strokes)) drawStroke(ctx, stroke, images, background);
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+  if (!blob) throw new Error("Could not render a PNG for this board");
+  download(blob, boardName, "png");
 }
 
-export function importFromJson(onImport) {
-  const input = document.createElement("input");
-  input.type = "file";
-  input.accept = ".json,application/json";
-  input.onchange = (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
+export async function exportAsJson(strokes, boardName) {
+  const elements = sortStrokesByZIndex(await portableImages(strokes)).map((stroke) => Object.fromEntries(PORTABLE_FIELDS
+    .filter((field) => stroke[field] !== undefined).map((field) => [field, stroke[field]])));
+  const data = { version: 1, name: boardName, strokes: elements };
+  download(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }), boardName, "json");
+}
+
+const escapeXml = (value) => String(value).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "�")
+  .replace(/[&<>"']/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" })[character]);
+
+function toSvg(stroke, background, ctx) {
+  const attrs = (fields) => Object.entries(fields).map(([key, value]) => `${key}="${escapeXml(value)}"`).join(" ");
+  const style = stroke.style || {};
+  const color = inkColor(style.color, background);
+  const paint = attrs({ stroke: color, "stroke-width": style.width ?? 2,
+    "stroke-linecap": "round", "stroke-linejoin": "round", opacity: style.opacity ?? 1,
+    "stroke-dasharray": { dashed: "12 6", dotted: "3 4" }[style.dash] || "none" });
+  const fill = attrs({ fill: style.fillColor && style.fillColor !== "transparent" ? style.fillColor : "none", "fill-opacity": 0.5 });
+  const position = (point) => `${point.x} ${point.y}`;
+  const text = (value, x, y, fontSize, color, lineHeight) => {
+    const lines = (value || "").split("\n");
+    return `<text ${attrs({ fill: color, "font-size": fontSize, "font-family": BOARD_FONTS[stroke.fontFamily] || BOARD_FONTS.sans, opacity: style.opacity ?? 1, "dominant-baseline": "hanging", "xml:space": "preserve" })}>${lines.map((line, index) => `<tspan ${attrs({ x, y: y + index * lineHeight })}>${escapeXml(line)}</tspan>`).join("")}</text>`;
+  };
+  if (stroke.type === "pen") {
+    return penSegments(stroke).filter((points) => points.length >= 2).map((points) => {
+      let d = `M${position(points[0])}`;
+      for (let index = 1; index < points.length - 1; index++) {
+        const p = points[index];
+        const next = points[index + 1];
+        d += ` Q${position(p)} ${(p.x + next.x) / 2} ${(p.y + next.y) / 2}`;
+      }
+      return `<path ${attrs({ d: `${d} L${position(points.at(-1))}` })} fill="none" ${paint}/>`;
+    }).join("");
+  }
+  if (stroke.type === "line" || stroke.type === "arrow") {
+    if (!stroke.start || !stroke.end) return "";
+    const { start, end } = stroke;
+    let d = `M${position(start)} L${position(end)}`;
+    if (stroke.type === "arrow") {
+      const angle = Math.atan2(end.y - start.y, end.x - start.x);
+      const length = Math.max(12, (style.width || 2) * 4);
+      for (const side of [-1, 1]) {
+        const direction = angle + side * Math.PI / 6;
+        d += ` M${position(end)} L${end.x - length * Math.cos(direction)} ${end.y - length * Math.sin(direction)}`;
+      }
+    }
+    return `<path ${attrs({ d })} fill="none" ${paint}/>`;
+  }
+  if (stroke.type === "text") {
+    const layout = getTextLayout(stroke, ctx);
+    return layout ? text(layout.lines.join("\n"), layout.x, layout.y, layout.fontSize, color, layout.lineHeight) : "";
+  }
+  if (stroke.type === "triangle" && stroke.points?.length === 3) {
+    return `<polygon ${attrs({ points: stroke.points.map(({ x, y }) => `${x},${y}`).join(" ") })} ${paint} ${fill}/>`;
+  }
+  if (!stroke.bounds) return "";
+  const { x, y, w, h } = stroke.bounds;
+  const box = { x, y, width: w, height: h };
+  if (stroke.type === "rect" || stroke.type === "square") return `<rect ${attrs(box)} ${paint} ${fill}/>`;
+  if (stroke.type === "ellipse") return `<ellipse ${attrs({ cx: x + w / 2, cy: y + h / 2, rx: w / 2, ry: h / 2 })} ${paint} ${fill}/>`;
+  if (stroke.type === "circle") return `<circle ${attrs({ cx: x + w / 2, cy: y + h / 2, r: w / 2 })} ${paint} ${fill}/>`;
+  if (stroke.type === "image") {
+    if (!/^data:image\/(png|jpeg|gif|webp|avif);base64,[a-z0-9+/]+={0,2}$/i.test(stroke.src)) throw new Error("An image on this board cannot be embedded in SVG");
+    return `<image ${attrs({ ...box, href: stroke.src, opacity: style.opacity ?? 1, preserveAspectRatio: "none" })}/>`;
+  }
+  if (stroke.type === "sticky") {
+    const votes = stroke.votes?.length || 0;
+    const note = stickyLines(stroke, ctx).join("\n");
+    const badge = votes ? `<circle ${attrs({ cx: x + w - 12, cy: y + h - 12, r: 9, fill: "#5650cc" })}/><text ${attrs({ x: x + w - 12, y: y + h - 12, fill: "white", "font-size": 10, "font-family": "Arial, sans-serif", "text-anchor": "middle", "dominant-baseline": "central" })}>${votes}</text>` : "";
+    return `<rect ${attrs({ ...box, fill: style.fillColor || "#fef08a", opacity: style.opacity ?? 1, stroke: "#00000026" })}/>${note ? text(note, x + 8, y + 8, 16, "#1e293b", 20) : ""}${badge}`;
+  }
+  return "";
+}
+
+export async function exportAsSvg(strokes, boardName, background) {
+  const ctx = document.createElement("canvas").getContext("2d");
+  const { x, y, w, h } = boardBounds(strokes, ctx);
+  const content = sortStrokesByZIndex(await portableImages(strokes)).map((stroke) => toSvg(stroke, background, ctx)).join("");
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="${x} ${y} ${w} ${h}"><rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${escapeXml(background)}"/>${content}</svg>`;
+  download(new Blob([svg], { type: "image/svg+xml" }), boardName, "svg");
+}
+
+export function importFromJson() {
+  return new Promise((resolve, reject) => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = ".json,application/json";
+    input.oncancel = () => resolve(null);
+    input.onchange = async () => {
+      const file = input.files?.[0];
+      if (!file) return resolve(null);
+      if (file.size > 10_000_000) return reject(new Error("Board files must be under 10 MB"));
       try {
-        const data = JSON.parse(reader.result);
-        if (Array.isArray(data.strokes)) {
-          onImport(data.strokes);
-        } else {
-          alert("Invalid whiteboard JSON file");
-        }
+        const data = JSON.parse(await file.text());
+        if (!Array.isArray(data?.strokes) || (data.version !== undefined && data.version !== 1)) throw new Error();
+        resolve(data);
       } catch {
-        alert("Failed to parse JSON file");
+        reject(new Error("Choose a valid whiteboard JSON file"));
       }
     };
-    reader.readAsText(file);
-  };
-  input.click();
+    input.click();
+  });
 }

@@ -8,6 +8,7 @@ import {
   Share2,
   LogOut,
   Pencil,
+  Link2,
   X,
 } from "lucide-react";
 import axios from "axios";
@@ -15,18 +16,28 @@ import toast from "react-hot-toast";
 import useAuthStore from "../../store/authStore";
 import { BOARD_TEMPLATES } from "../../data/templates";
 import { generateStrokeId } from "../../utils/drawingUtils";
+import { googleAuthUrl } from "../../utils/googleAuth";
 
 export default function Dashboard() {
   const [boards, setBoards] = useState([]);
   const [isCreating, setIsCreating] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [showTemplates, setShowTemplates] = useState(false);
+  const [googleAvailable, setGoogleAvailable] = useState(false);
   const navigate = useNavigate();
   const { user, logout, requireAuth } = useAuthStore();
 
   useEffect(() => {
     fetchBoards();
   }, []);
+
+  useEffect(() => {
+    if (!user || user.googleConnected) return;
+    const controller = new AbortController();
+    axios.get("/api/auth/options", { signal: controller.signal })
+      .then(({ data }) => setGoogleAvailable(data.google)).catch(() => {});
+    return () => controller.abort();
+  }, [user]);
 
   const fetchBoards = async () => {
     try {
@@ -72,9 +83,8 @@ export default function Dashboard() {
     }
   };
 
-  const handleLogout = () => {
-    logout();
-    navigate("/");
+  const handleLogout = async () => {
+    if (await logout()) navigate("/");
   };
 
   const formatDate = (dateStr) => {
@@ -93,23 +103,12 @@ export default function Dashboard() {
   };
 
   return (
-    <div className="h-full overflow-auto" style={{ background: "var(--color-dark-950)" }}>
+    <div className="dashboard-workspace h-full overflow-auto">
       <header
-        className="glass-strong sticky top-0 z-20"
-        style={{ borderBottom: "1px solid rgba(255,255,255,0.06)" }}
+        className="dashboard-header sticky top-0 z-20"
       >
         <div className="max-w-7xl mx-auto px-6 py-4 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div
-              className="w-9 h-9 rounded-xl flex items-center justify-center"
-              style={{
-                background: "linear-gradient(135deg, var(--color-accent-emerald), var(--color-accent-teal))",
-              }}
-            >
-              <Pencil size={18} color="white" />
-            </div>
-            <h1 className="text-lg font-bold gradient-text">Whiteboard</h1>
-          </div>
+          <a className="wordmark" href="/"><span><Pencil size={18} /></span> Whiteboard</a>
 
           <div className="flex items-center gap-4">
             <div className="flex items-center gap-3">
@@ -119,10 +118,13 @@ export default function Dashboard() {
               >
                 {user?.name?.charAt(0).toUpperCase()}
               </div>
-              <span className="text-sm font-medium hidden sm:block" style={{ color: "var(--color-dark-100)" }}>
+              <span className="text-sm font-medium hidden sm:block">
                 {user?.name}
               </span>
             </div>
+            {googleAvailable && !user?.googleConnected && <a className="btn-ghost flex items-center gap-1 text-xs" href={googleAuthUrl({ link: true })}>
+              <Link2 size={14} /> Connect Google
+            </a>}
             <button onClick={handleLogout} className="btn-ghost flex items-center gap-2 text-xs" id="dashboard-logout-btn">
               <LogOut size={14} />
               Logout
@@ -132,13 +134,12 @@ export default function Dashboard() {
       </header>
 
       <main className="max-w-7xl mx-auto px-6 py-8">
-        <div className="flex items-center justify-between mb-8">
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-8">
           <div>
-            <h2 className="text-2xl font-bold" style={{ color: "#e2e2ea" }}>My Boards</h2>
-            <p className="text-sm mt-1" style={{ color: "var(--color-dark-300)" }}>
-              {boards.length} board{boards.length !== 1 ? "s" : ""}
-            </p>
+            <h1 className="dashboard-title">My boards</h1>
+            <p className="text-sm mt-1" style={{ color: "var(--color-dark-300)" }}>Your whiteboards</p>
           </div>
+          <div className="flex flex-wrap gap-2">
           <button
             onClick={() => requireAuth(() => setShowTemplates(true))}
             disabled={isCreating}
@@ -148,6 +149,7 @@ export default function Dashboard() {
             <Plus size={18} />
             {isCreating ? "Creating..." : "New Board"}
           </button>
+          </div>
         </div>
 
         {isLoading && (
@@ -165,11 +167,6 @@ export default function Dashboard() {
               <LayoutGrid size={32} style={{ color: "var(--color-dark-400)" }} />
             </div>
             <h3 className="text-lg font-semibold mb-2" style={{ color: "var(--color-dark-200)" }}>No boards yet</h3>
-            <p className="text-sm mb-6" style={{ color: "var(--color-dark-400)" }}>Create your first whiteboard to start drawing</p>
-            <button onClick={() => requireAuth(() => setShowTemplates(true))} className="btn-primary" id="empty-create-board-btn">
-              <Plus size={16} className="inline mr-2" />
-              Create Board
-            </button>
           </div>
         )}
 
@@ -178,9 +175,9 @@ export default function Dashboard() {
             {boards.map((board) => (
               <div
                 key={board._id}
-                onClick={() => navigate(`/board/${board._id}`)}
+                onClick={() => navigate("/board/" + board._id)}
                 className="board-card rounded-xl overflow-hidden cursor-pointer group"
-                style={{ background: "var(--color-dark-800)", border: "1px solid var(--color-dark-600)" }}
+                style={{ background: "white", border: "1px solid var(--color-glass-border)" }}
                 id={`board-card-${board._id}`}
               >
                 <div
@@ -188,7 +185,7 @@ export default function Dashboard() {
                   style={{
                     background: board.thumbnail
                       ? `url(${board.thumbnail}) center/cover`
-                      : "linear-gradient(135deg, var(--color-dark-700), var(--color-dark-600))",
+                      : "radial-gradient(#cbcede 1px, #f7f7fc 1px) center / 16px 16px",
                   }}
                 >
                   {!board.thumbnail && <Pencil size={28} style={{ color: "var(--color-dark-500)" }} />}
@@ -197,7 +194,7 @@ export default function Dashboard() {
                   </div>
                 </div>
                 <div className="p-4">
-                  <h3 className="font-semibold text-sm truncate mb-2" style={{ color: "#e2e2ea" }}>{board.name}</h3>
+                  <h3 className="font-semibold text-sm truncate mb-2">{board.name}</h3>
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-1.5 text-xs" style={{ color: "var(--color-dark-300)" }}>
                       <Clock size={12} />

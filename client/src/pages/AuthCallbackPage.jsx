@@ -1,57 +1,34 @@
-import { useEffect } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
-import axios from "axios";
-import toast from "react-hot-toast";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import useAuthStore from "../store/authStore";
+
+const messages = {
+  not_configured: "Google sign-in is unavailable.",
+  account_exists: "This email already has a Whiteboard account. Sign in with your password, then choose Connect Google in My boards.",
+  access_denied: "Google sign-in was canceled.",
+  email_unverified: "Google couldn't verify this account's email address. Try another Google account.",
+  link_session_ended: "Sign in to Whiteboard again before connecting Google.",
+  link_email_mismatch: "Choose the Google account that uses your Whiteboard email address.",
+  google_already_linked: "That Google account is connected to another Whiteboard account.",
+};
 
 export default function AuthCallbackPage() {
   const [params] = useSearchParams();
   const navigate = useNavigate();
-  const { completeOAuthLogin } = useAuthStore();
-
-  useEffect(() => {
-    const error = params.get("error");
-    const token = params.get("token");
-
-    if (error) {
-      toast.error(
-        error === "not_configured"
-          ? "Google sign-in is not configured"
-          : "Google sign-in failed"
-      );
-      navigate("/", { replace: true });
-      return;
-    }
-
-    if (token) {
-      completeOAuthLogin(token).then((ok) => {
-        if (ok) {
-          toast.success("Signed in with Google");
-          navigate("/dashboard", { replace: true });
-        } else {
-          toast.error("Failed to complete sign-in");
-          navigate("/", { replace: true });
-        }
-      });
-    } else {
-      navigate("/", { replace: true });
-    }
-  }, [params, navigate, completeOAuthLogin]);
-
+  const { user, openAuthModal } = useAuthStore();
+  const requested = params.get("returnTo");
+  const returnTo = /^\/(?:board\/share\/[a-zA-Z0-9_-]{1,100}|dashboard)$/.test(requested || "") ? requested : "/dashboard";
+  function retry() {
+    navigate(returnTo === "/dashboard" && !user ? "/" : returnTo);
+    if (!user) openAuthModal(() => navigate(returnTo));
+  }
   return (
-    <div
-      className="h-full flex items-center justify-center"
-      style={{ background: "var(--color-bg-primary)" }}
-    >
-      <div className="flex flex-col items-center gap-4">
-        <div
-          className="w-10 h-10 border-2 border-t-transparent rounded-full animate-spin"
-          style={{ borderColor: "var(--color-accent-emerald)" }}
-        />
-        <span className="text-sm" style={{ color: "var(--color-text-muted)" }}>
-          Completing sign-in...
-        </span>
-      </div>
-    </div>
+    <main className="board-gate">
+      <section className="gate-card" aria-labelledby="auth-result">
+        <h1 id="auth-result">Google sign-in</h1>
+        <p role="alert">{messages[params.get("error")] || "Google sign-in did not complete. Please try again."}</p>
+        <button className="btn-primary" onClick={retry}>{user ? "Go back" : "Back to sign in"}</button>
+        <Link to="/">Home</Link>
+      </section>
+    </main>
   );
 }

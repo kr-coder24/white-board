@@ -2,78 +2,113 @@ import { useState, useEffect } from "react";
 import { X, Mail, Lock, User } from "lucide-react";
 import axios from "axios";
 import useAuthStore from "../../store/authStore";
+import { googleAuthUrl } from "../../utils/googleAuth";
 
 export default function AuthModal() {
-  const { showAuthModal, closeAuthModal, login, register, isLoading, error } =
+  const { showAuthModal, closeAuthModal, login, register, isLoading, error, clearAuthError } =
     useAuthStore();
   const [mode, setMode] = useState("login");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [googleEnabled, setGoogleEnabled] = useState(false);
+  const [options, setOptions] = useState(null);
+  const [challengeId, setChallengeId] = useState("");
+  const [code, setCode] = useState("");
+  const [sending, setSending] = useState(false);
+  const [feedback, setFeedback] = useState("");
 
   useEffect(() => {
-    axios.get("/api/auth/google/enabled").then((res) => {
-      setGoogleEnabled(res.data.enabled);
-    }).catch(() => setGoogleEnabled(false));
-  }, []);
+    if (!showAuthModal) return;
+    const controller = new AbortController();
+    axios.get("/api/auth/options", { signal: controller.signal }).then(({ data }) => setOptions(data))
+      .catch(() => { if (!controller.signal.aborted) setFeedback("Couldn't load sign-in options. Try reopening this window."); });
+    return () => controller.abort();
+  }, [showAuthModal]);
 
   if (!showAuthModal) return null;
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
+  const verifiedSignup = mode === "register" && options?.emailSignUp === "verify";
+  const canRegister = options?.emailSignUp === "verify" || options?.emailSignUp === "local";
+
+  async function sendCode() {
+    if (sending) return;
+    clearAuthError();
+    setFeedback("");
+    setSending(true);
+    try {
+      const { data } = await axios.post("/api/auth/email/send-code", { email });
+      setChallengeId(data.challengeId);
+      setCode("");
+    } catch (failure) {
+      setFeedback(failure.response?.data?.message || "Couldn't send a verification code.");
+    } finally { setSending(false); }
+  }
+
+  async function handleSubmit(event) {
+    event.preventDefault();
+    setFeedback("");
     if (mode === "login") {
-      await login(email, password);
-    } else {
-      await register(name, email, password);
+      if (await login(email, password)) setPassword("");
+    } else if (verifiedSignup && !challengeId) {
+      if (new TextEncoder().encode(password).length > 72) setFeedback("Use a password of at most 72 bytes.");
+      else await sendCode();
+    } else if (await register(name, email, password, verifiedSignup ? { challengeId, code } : undefined)) {
+      switchMode("login");
     }
-  };
+  }
 
-  const handleGoogleSignIn = () => {
-    window.location.href = "/api/auth/google";
-  };
-
-  const switchMode = () => {
-    setMode(mode === "login" ? "register" : "login");
-    setName("");
-    setEmail("");
+  function switchMode(nextMode) {
+    setMode(nextMode);
     setPassword("");
-  };
+    setChallengeId("");
+    setCode("");
+    setFeedback("");
+    clearAuthError();
+  }
+
+  function close() {
+    switchMode("login");
+    closeAuthModal();
+  }
 
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center animate-fadeIn"
-      style={{ background: "rgba(0, 0, 0, 0.6)", backdropFilter: "blur(8px)" }}
+      style={{ background: "#26253f55" }}
     >
       <div
-        className="glass-strong rounded-2xl p-8 w-full max-w-md relative animate-scaleIn"
-        style={{ boxShadow: "0 25px 60px rgba(0, 0, 0, 0.5)" }}
+        className="surface rounded-2xl p-8 w-[calc(100%-28px)] max-w-md relative animate-scaleIn"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="auth-title"
       >
         <button
-          onClick={closeAuthModal}
+          onClick={close}
+          disabled={sending || isLoading}
           className="absolute top-4 right-4 p-1.5 rounded-lg hover:bg-dark-600 transition-colors"
           style={{ color: "var(--color-dark-300)" }}
           id="auth-modal-close"
+          aria-label="Close sign-in"
         >
           <X size={18} />
         </button>
 
         <div className="text-center mb-6">
-          <h2 className="text-2xl font-bold gradient-text mb-1">
+          <h2 className="text-2xl font-bold mb-1" id="auth-title" style={{ fontFamily: "var(--font-display)" }}>
             {mode === "login" ? "Welcome Back" : "Create Account"}
           </h2>
           <p className="text-sm" style={{ color: "var(--color-dark-200)" }}>
             {mode === "login"
-              ? "Sign in to continue drawing"
+              ? "Sign in to open your workspace"
               : "Join and start collaborating"}
           </p>
         </div>
 
-        {googleEnabled && (
+        {options?.google && (
           <>
             <button
               type="button"
-              onClick={handleGoogleSignIn}
+              onClick={() => window.location.assign(googleAuthUrl())}
               className="w-full flex items-center justify-center gap-3 py-2.5 rounded-xl text-sm font-medium mb-4 transition-all hover:opacity-90"
               style={{
                 background: "var(--color-dark-700)",
@@ -98,36 +133,41 @@ export default function AuthModal() {
           </>
         )}
 
-        <div
+        {canRegister && <div
           className="flex gap-1 mb-6 p-1 rounded-xl"
           style={{ background: "var(--color-dark-800)" }}
         >
           <button
-            onClick={() => setMode("login")}
+            onClick={() => switchMode("login")}
+            disabled={sending || isLoading}
             className="flex-1 py-2 rounded-lg text-sm font-medium transition-all"
             style={{
-              background: mode === "login" ? "var(--color-dark-600)" : "transparent",
-              color: mode === "login" ? "#fff" : "var(--color-dark-300)",
+              background: mode === "login" ? "var(--accent-wash)" : "transparent",
+              color: mode === "login" ? "var(--primary)" : "var(--color-text-muted)",
             }}
             id="auth-tab-login"
+            aria-pressed={mode === "login"}
           >
             Sign In
           </button>
           <button
-            onClick={() => setMode("register")}
+            onClick={() => switchMode("register")}
+            disabled={sending || isLoading}
             className="flex-1 py-2 rounded-lg text-sm font-medium transition-all"
             style={{
-              background: mode === "register" ? "var(--color-dark-600)" : "transparent",
-              color: mode === "register" ? "#fff" : "var(--color-dark-300)",
+              background: mode === "register" ? "var(--accent-wash)" : "transparent",
+              color: mode === "register" ? "var(--primary)" : "var(--color-text-muted)",
             }}
             id="auth-tab-register"
+            aria-pressed={mode === "register"}
           >
             Create Account
           </button>
-        </div>
+        </div>}
 
-        {error && (
+        {(error || feedback) && (
           <div
+            role="alert"
             className="mb-4 p-3 rounded-lg text-sm animate-slideDown flex items-center justify-center font-medium"
             style={{
               background: "rgba(244, 63, 94, 0.1)",
@@ -135,7 +175,7 @@ export default function AuthModal() {
               color: "var(--color-accent-red)",
             }}
           >
-            {error}
+            {feedback || error}
           </div>
         )}
 
@@ -143,28 +183,31 @@ export default function AuthModal() {
           {mode === "register" && (
             <div className="relative">
               <User size={16} className="absolute left-3 top-1/2 -translate-y-1/2" style={{ color: "var(--color-dark-300)" }} />
-              <input type="text" placeholder="Full name" value={name} onChange={(e) => setName(e.target.value)} className="input-field input-with-icon" required id="auth-name-input" />
+              <input type="text" aria-label="Full name" placeholder="Full name" autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} className="input-field input-with-icon" minLength={2} maxLength={50} required id="auth-name-input" />
             </div>
           )}
           <div className="relative">
             <Mail size={16} className="absolute left-3 top-1/2 -translate-y-1/2" style={{ color: "var(--color-dark-300)" }} />
-            <input type="email" placeholder="Email address" value={email} onChange={(e) => setEmail(e.target.value)} className="input-field input-with-icon" required id="auth-email-input" />
+            <input type="email" aria-label="Email address" placeholder="Email address" autoComplete="email" maxLength={254} value={email} readOnly={sending || isLoading} onChange={(e) => { setEmail(e.target.value); setChallengeId(""); setCode(""); }} className="input-field input-with-icon" required id="auth-email-input" />
           </div>
           <div className="relative">
             <Lock size={16} className="absolute left-3 top-1/2 -translate-y-1/2" style={{ color: "var(--color-dark-300)" }} />
-            <input type="password" placeholder="Password" value={password} onChange={(e) => setPassword(e.target.value)} className="input-field input-with-icon" required minLength={6} id="auth-password-input" />
+            <input type="password" aria-label="Password" placeholder="Password" value={password} onChange={(e) => setPassword(e.target.value)} className="input-field input-with-icon" required minLength={mode === "register" ? 8 : undefined} autoComplete={mode === "register" ? "new-password" : "current-password"} id="auth-password-input" />
           </div>
-          <button type="submit" className="btn-primary w-full flex items-center justify-center gap-2" disabled={isLoading} id="auth-submit-btn">
-            {isLoading ? "Please wait..." : mode === "login" ? "Sign In" : "Create Account"}
+          {verifiedSignup && challengeId && <div className="space-y-2">
+            <p className="text-sm" role="status">Enter the 8-digit code sent to {email}.</p>
+            <input aria-label="Verification code" placeholder="8-digit code" className="input-field" inputMode="numeric" autoComplete="one-time-code"
+              pattern="[0-9]{8}" maxLength={8} required value={code} onChange={(event) => setCode(event.target.value)} />
+            <button type="button" className="btn-ghost text-sm" disabled={sending || isLoading} onClick={sendCode}>Resend code</button>
+          </div>}
+          <button type="submit" className="btn-primary w-full flex items-center justify-center gap-2" disabled={isLoading || sending} id="auth-submit-btn">
+            {isLoading || sending ? "Please wait…" : mode === "login" ? "Sign In" : verifiedSignup && !challengeId ? "Send verification code" : "Create Account"}
           </button>
         </form>
 
-        <p className="text-center text-sm mt-5" style={{ color: "var(--color-dark-300)" }}>
-          {mode === "login" ? "Don't have an account?" : "Already have an account?"}{" "}
-          <button onClick={switchMode} className="font-medium hover:underline" style={{ color: "var(--color-accent-emerald)" }} id="auth-switch-mode">
-            {mode === "login" ? "Create one" : "Sign in"}
-          </button>
-        </p>
+        {options?.emailSignUp === "off" && options.google && <p className="text-center text-sm mt-5" style={{ color: "var(--color-dark-300)" }}>
+          New here? Continue with Google to create your account.
+        </p>}
       </div>
     </div>
   );

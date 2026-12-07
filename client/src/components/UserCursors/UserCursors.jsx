@@ -1,27 +1,27 @@
 import useCanvasStore from "../../store/canvasStore";
+import { worldToScreen } from "../../utils/viewportUtils";
 
 export default function UserCursors() {
   const { remoteCursors, viewport } = useCanvasStore();
 
   return (
     <div className="pointer-events-none absolute inset-0 z-20" id="user-cursors-layer">
-      {Object.entries(remoteCursors).map(([userId, cursor]) => {
-        const screenX = cursor.x * viewport.scale + viewport.offsetX;
-        const screenY = cursor.y * viewport.scale + viewport.offsetY;
-        const opacity = cursor.stale ? 0.35 : 1;
+      {Object.entries(remoteCursors).map(([cursorId, cursor]) => {
+        const { x, y } = worldToScreen(cursor.x, cursor.y, viewport);
 
         return (
           <div
-            key={userId}
-            className="absolute transition-all duration-75 ease-out"
+            key={cursorId}
+            className="absolute"
+            data-idle={Boolean(cursor.idle)}
             style={{
-              left: `${screenX}px`,
-              top: `${screenY}px`,
-              transform: "translate(-2px, -2px)",
-              opacity,
+              left: x,
+              top: y,
+              transform: "translate(-3px, -3px)",
+              opacity: cursor.idle ? 0.8 : 1,
             }}
           >
-            <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
+            <svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="none">
               <path
                 d="M3 3L10 17L12 10L19 8L3 3Z"
                 fill={cursor.color || "#4f8cff"}

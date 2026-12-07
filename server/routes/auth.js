@@ -1,113 +1,69 @@
 const express = require("express");
-const jwt = require("jsonwebtoken");
 const User = require("../models/User");
 const { auth } = require("../middleware/auth");
+const { startSession, revokeSession, userPayload, cookieOptions, SESSION_COOKIE } = require("../services/sessionService");
+const { emailSignUp, sendEmailCode, consumeEmailCode } = require("../services/emailVerification");
+const { normalizeEmail } = require("../utils/email");
 
 const router = express.Router();
 
-// POST /api/auth/register
+router.post("/email/send-code", async (req, res) => {
+  if (emailSignUp() !== "verify") return res.status(503).json({ message: "Email verification is unavailable." });
+  const email = normalizeEmail(req.body?.email);
+  if (!email) return res.status(400).json({ message: "Enter a valid email address." });
+  const { status, ...result } = await sendEmailCode(email);
+  res.status(status).json(result);
+});
+
 router.post("/register", async (req, res) => {
-  try {
-    const { name, email, password } = req.body;
-
-    // Validation
-    if (!name || !email || !password) {
-      return res.status(400).json({ message: "All fields are required" });
-    }
-    if (password.length < 6) {
-      return res.status(400).json({ message: "Password must be at least 6 characters" });
-    }
-
-    // Check if user already exists
-    const existingUser = await User.findOne({ email });
-    if (existingUser) {
-      return res.status(400).json({ message: "Email already registered" });
-    }
-
-    // Create user
-    const user = await User.create({ name, email, password });
-
-    // Generate JWT
-    const token = jwt.sign(
-      { userId: user._id },
-      process.env.JWT_SECRET,
-      { expiresIn: "7d" }
-    );
-
-    res.status(201).json({
-      token,
-      user: {
-        id: user._id,
-        name: user.name,
-        email: user.email,
-        color: user.color,
-        avatar: user.avatar,
-      },
-    });
-  } catch (err) {
-    console.error("Register error:", err);
-    res.status(500).json({ message: "Server error" });
+  const { name, password } = req.body || {};
+  const email = normalizeEmail(req.body?.email);
+  if (typeof name !== "string" || name.trim().length < 2 || name.trim().length > 50) {
+    return res.status(400).json({ message: "Enter a name between 2 and 50 characters." });
   }
+  if (!email) return res.status(400).json({ message: "Enter a valid email address." });
+  if (typeof password !== "string" || password.length < 8 || Buffer.byteLength(password) > 72) {
+    return res.status(400).json({ message: "Use at least 8 characters and at most 72 bytes for your password" });
+  }
+  const signUp = emailSignUp();
+  if (signUp === "off") return res.status(503).json({ message: "New accounts can use Continue with Google. Email registration is unavailable." });
+  if (signUp === "verify" && !await consumeEmailCode(email, req.body.challengeId, req.body.code)) {
+    return res.status(400).json({ message: "Enter a valid verification code or request a new one." });
+  }
+  let user;
+  try {
+    user = await User.create({ name, email, password, ...(signUp === "verify" && { emailVerifiedAt: new Date() }) });
+  } catch (error) {
+    if (error.code === 11000) return res.status(409).json({ message: "Email already registered" });
+    throw error;
+  }
+  await startSession(req, res, user._id);
+  res.status(201).json({ user: userPayload(user) });
 });
 
-// POST /api/auth/login
 router.post("/login", async (req, res) => {
-  try {
-    const { email, password } = req.body;
-
-    if (!email || !password) {
-      return res.status(400).json({ message: "Email and password are required" });
-    }
-
-    // Find user and include password field
-    const user = await User.findOne({ email }).select("+password");
-    if (!user) {
-      return res.status(400).json({ message: "Invalid credentials" });
-    }
-
-    // Compare password
-    const isMatch = await user.comparePassword(password);
-    if (!isMatch) {
-      return res.status(400).json({ message: "Invalid credentials" });
-    }
-
-    // Generate JWT
-    const token = jwt.sign(
-      { userId: user._id },
-      process.env.JWT_SECRET,
-      { expiresIn: "7d" }
-    );
-
-    res.json({
-      token,
-      user: {
-        id: user._id,
-        name: user.name,
-        email: user.email,
-        color: user.color,
-        avatar: user.avatar,
-      },
-    });
-  } catch (err) {
-    console.error("Login error:", err);
-    res.status(500).json({ message: "Server error" });
+  // Keep older accounts accessible if their email predates the registration format checks.
+  const email = typeof req.body?.email === "string" ? req.body.email.trim().toLowerCase() : "";
+  const address = normalizeEmail(email) || email;
+  const { password } = req.body || {};
+  if (!email || email.length > 254 || typeof password !== "string" || !password || Buffer.byteLength(password) > 1024) {
+    return res.status(400).json({ message: "Invalid credentials" });
   }
+  const user = await User.findOne({ email: address }).select("+password") ||
+    (address !== email && await User.findOne({ email }).select("+password"));
+  if (!user || !await user.comparePassword(password)) return res.status(400).json({ message: "Invalid credentials" });
+  await startSession(req, res, user._id);
+  res.json({ user: userPayload(user) });
 });
 
-// GET /api/auth/me
-router.get("/me", auth, async (req, res) => {
-  try {
-    res.json({
-      user: {
-        id: req.user._id,
-        name: req.user.name,
-        email: req.user.email,
-        color: req.user.color,
-      },
-    });
-  } catch (err) {
-    res.status(500).json({ message: "Server error" });
-  }
+router.post("/logout", async (req, res) => {
+  await revokeSession(req);
+  res.clearCookie(SESSION_COOKIE, cookieOptions());
+  res.sendStatus(204);
+});
+
+router.get("/me", auth, (req, res) => {
+  res.json({ user: userPayload(req.user) });
 });
 
 module.exports = router;

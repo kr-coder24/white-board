@@ -5,73 +5,74 @@ const mongoose = require("mongoose");
  * Resolve read/write permissions for a board.
  * Interview explanation: same rules as REST — owner/collaborator OR valid share link.
  */
-async function resolveBoardAccess(boardId, userId, shareIdFromClient) {
-  if (!mongoose.Types.ObjectId.isValid(boardId)) {
+async function resolveBoardAccess(boardId, userId, shareIdFromClient, session = null) {
+  if (typeof boardId !== "string" || !mongoose.isObjectIdOrHexString(boardId)) {
     return { ok: false, code: "INVALID_ID" };
   }
 
-  const board = await Board.findById(boardId);
+  const board = await Board.findOne({ _id: boardId, deletedAt: null })
+    .select("name owner kind collaborators shareId shareLinks shareMode createdAt updatedAt revision").session(session).lean();
   if (!board) {
     return { ok: false, code: "NOT_FOUND" };
   }
 
-  const isOwner =
-    userId && board.owner.toString() === userId.toString();
-  const collaborator = userId
-    ? board.collaborators.find((c) => c.userId.toString() === userId.toString())
-    : null;
-  const isCollaborator = !!collaborator;
+  return { ok: true, board, ...boardPermissions(board, userId, shareIdFromClient) };
+}
 
-  let canRead = isOwner || isCollaborator;
-  let canWrite =
-    isOwner || (isCollaborator && collaborator?.role === "editor");
-
-  const validShareLink =
-    board.shareMode !== "private" &&
-    board.shareId &&
-    shareIdFromClient &&
-    shareIdFromClient === board.shareId;
-
-  if (validShareLink) {
-    canRead = true;
-    if (board.shareMode === "edit" && userId) {
-      canWrite = true;
-    }
-  }
-
+function getShareLinks(board) {
   return {
-    ok: true,
-    board,
-    canRead,
-    canWrite,
-    isOwner,
+    // A legacy token could previously switch roles. Keep it usable as a view link.
+    view: board.shareLinks?.view || (board.shareMode !== "private" ? board.shareId : undefined),
+    edit: board.shareLinks?.edit,
   };
 }
 
-async function canReadBoard(boardId, userId, shareId) {
-  const result = await resolveBoardAccess(boardId, userId, shareId);
+function boardPermissions(board, userId, shareIdFromClient) {
+  if (shareIdFromClient) {
+    const links = getShareLinks(board);
+    const shareMode = shareIdFromClient === links.view ? "view" : shareIdFromClient === links.edit ? "edit" : "private";
+    return {
+      canRead: Boolean(userId && shareMode !== "private"),
+      canWrite: Boolean(userId && shareMode === "edit"),
+      isOwner: false,
+      shareMode,
+    };
+  }
+  const isOwner = Boolean(userId && String(board.owner) === String(userId));
+  const collaborator = userId
+    ? board.collaborators?.find((c) => String(c.userId) === String(userId))
+    : null;
+  const isCollaborator = !!collaborator;
+
+  return { canRead: isOwner || isCollaborator, canWrite: isOwner || collaborator?.role === "editor", isOwner, shareMode: board.shareMode };
+}
+
+async function canReadBoard(boardId, userId, shareId, session) {
+  const result = await resolveBoardAccess(boardId, userId, shareId, session);
   if (!result.ok) return result;
   if (!result.canRead) return { ok: false, code: "FORBIDDEN" };
   return result;
 }
 
-async function canWriteBoard(boardId, userId, shareId) {
-  const result = await resolveBoardAccess(boardId, userId, shareId);
+async function canWriteBoard(boardId, userId, shareId, session) {
+  const result = await resolveBoardAccess(boardId, userId, shareId, session);
   if (!result.ok) return result;
   if (!result.canWrite) return { ok: false, code: "FORBIDDEN" };
   return result;
 }
 
 function canMutateStroke(board, stroke, userId) {
-  if (!stroke) return false;
-  const isOwner = userId && board.owner.toString() === userId.toString();
+  if (!board || !stroke || !userId) return false;
+  const isOwner = String(board.owner) === String(userId);
   if (isOwner) return true;
   if (!stroke.userId) return false;
-  return stroke.userId.toString() === userId.toString();
+  return String(stroke.userId || board.owner) === String(userId);
 }
 
 module.exports = {
   resolveBoardAccess,
+  boardPermissions,
+  getShareLinks,
   canReadBoard,
   canWriteBoard,
   canMutateStroke,
