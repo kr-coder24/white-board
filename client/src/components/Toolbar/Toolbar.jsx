@@ -13,6 +13,7 @@ import {
   StickyNote,
   Image,
   Shapes,
+  Sparkles,
 } from "lucide-react";
 import useCanvasStore from "../../store/canvasStore";
 
@@ -30,7 +31,7 @@ const tools = [
   { id: "hand", icon: Hand, label: "Hand", shortcut: "H" },
 ];
 
-export default function Toolbar({ onUndo, onRedo }) {
+export default function Toolbar({ onUndo, onRedo, assistantOpen, onToggleAssistant }) {
   const { tool, setTool, undoStack, redoStack, smartShapeEnabled, setSmartShapeEnabled } = useCanvasStore();
 
   return (
@@ -40,6 +41,9 @@ export default function Toolbar({ onUndo, onRedo }) {
       role="toolbar"
       aria-label="Drawing tools"
     >
+      <button type="button" className="icon-button assistant-toggle" aria-expanded={assistantOpen}
+        aria-label="Board assistant" title="Board assistant" onClick={onToggleAssistant}><Sparkles size={19} /></button>
+      <span className="panel-divider" />
       <button
         type="button"
         className="icon-button auto-shapes-toggle"

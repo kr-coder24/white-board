@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import axios from "axios";
 import Canvas from "../components/Canvas/Canvas";
@@ -15,12 +15,14 @@ import useThumbnail from "../hooks/useThumbnail";
 import useCanvasStore from "../store/canvasStore";
 import useAuthStore from "../store/authStore";
 
+const BoardAssistant = lazy(() => import("../components/BoardAssistant/BoardAssistant"));
 
 export function BoardEditor({ id, shareId }) {
   const [board, setBoard] = useState(null);
   const [loadError, setLoadError] = useState(null);
   const [showShare, setShowShare] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
+  const [assistantOpen, setAssistantOpen] = useState(null);
   const user = useAuthStore((state) => state.user);
   const { canEdit, isOwner, connectionError, shareMode, paper, viewport, followUserId } = useCanvasStore();
   const socket = useSocket(board?.id, shareId);
@@ -89,11 +91,15 @@ export function BoardEditor({ id, shareId }) {
     <div className="board-workspace" data-paper={paper}>
       <Header onOpenShare={() => setShowShare(true)} socketEmitters={socket} />
       <Canvas socketEmitters={socket} onShowShortcuts={() => setShowShortcuts(true)} />
-      {canEdit && <Toolbar onUndo={undo} onRedo={redo} />}
+      {canEdit && <Toolbar onUndo={undo} onRedo={redo} assistantOpen={Boolean(assistantOpen)} onToggleAssistant={() => setAssistantOpen(!assistantOpen)} />}
       {canEdit && <PropertiesPanel emitStrokeUpdate={emitStrokeUpdate} />}
       {canEdit && <ColorPicker />}
       <ZoomControls onShowShortcuts={() => setShowShortcuts(true)} />
       {showShortcuts && <ShortcutsModal onClose={() => setShowShortcuts(false)} />}
+      {canEdit && assistantOpen !== null && <Suspense fallback={null}>
+        <BoardAssistant isOpen={assistantOpen} boardId={board.id} shareId={shareId}
+          emitStrokeEnd={socket.emitStrokeEnd} onClose={() => setAssistantOpen(false)} />
+      </Suspense>}
       {isOwner && <ShareModal isOpen={showShare} onClose={() => setShowShare(false)} />}
       {shareId && shareMode === "view" && (
         <div id="view-only-banner" className="view-only-banner" role="status">View only</div>

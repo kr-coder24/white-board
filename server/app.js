@@ -11,6 +11,7 @@ const authRoutes = require("./routes/auth");
 const { createOAuthRoutes } = require("./routes/oauth");
 const boardRoutes = require("./routes/boards");
 const shareRoutes = require("./routes/share");
+const flowchartRoutes = require("./routes/flowcharts");
 
 function createApplication({ clientUrl = process.env.CLIENT_URL || "http://localhost:5173", staticDir, isReady = () => true, distributed = false } = {}) {
   const client = new URL(clientUrl);
@@ -70,6 +71,7 @@ function createApplication({ clientUrl = process.env.CLIENT_URL || "http://local
   app.use("/api/auth", authLimiter, express.json({ limit: "16kb" }), authRoutes, createOAuthRoutes(origins));
   app.use("/api/boards", express.json({ limit: "10mb" }), boardRoutes);
   app.use("/api/share", shareRoutes);
+  app.use("/api/ai", flowchartRoutes);
   app.use("/api", (req, res) => res.status(404).json({ message: "Not found" }));
 
   if (staticDir) {
