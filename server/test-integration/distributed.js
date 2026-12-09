@@ -88,6 +88,29 @@ it("orders edits on two backends, replays on reconnect, and enforces revocation 
     const second = await start();
     const ownerCookie = await register(first, "Board owner");
     const guestCookie = await register(second, "Guest editor");
+    const { body: { board: room } } = await first.http.post("/api/boards").set("Cookie", ownerCookie)
+      .send({ name: "Shared room", kind: "room" }).expect(201);
+    const { body: { shareId: roomLink } } = await first.http.post(`/api/boards/${room.id}/share`)
+      .set("Cookie", ownerCookie).send({ mode: "view" }).expect(200);
+    const history = `/api/rooms/${room.id}/messages`;
+    await second.http.get(history).query({ shareId: roomLink }).expect(401);
+    await second.http.get(history).set("Cookie", guestCookie).expect(404);
+    const viewer = await join(second, room.id, guestCookie, roomLink);
+    assert.equal(viewer.state.canWrite, false);
+    const message = { id: randomUUID(), text: "Cross-gateway room message" };
+    await second.http.post(history).query({ shareId: roomLink }).set("Cookie", guestCookie)
+      .send({ ...message, askAi: true }).expect(403);
+    const host = await join(first, room.id, ownerCookie);
+    const event = redisUrl ? waitFor(host.client, "room-message") : null;
+    const { body: posted } = await second.http.post(history).query({ shareId: roomLink })
+      .set("Cookie", guestCookie).send(message).expect(201);
+    if (event) assert.deepEqual(await event, posted.message);
+    await first.http.post(history).query({ shareId: roomLink }).set("Cookie", guestCookie).send(message).expect(200);
+    const saved = await first.http.get(history).set("Cookie", ownerCookie).expect(200);
+    assert.deepEqual(saved.body, { messages: [posted.message], hasMore: false });
+    host.client.disconnect();
+    viewer.client.disconnect();
+
     const { body } = await first.http.post("/api/boards").set("Cookie", ownerCookie).send({
       name: "Shared", templateStrokes: [{ ...note, strokeId: "note" }],
     }).expect(201);

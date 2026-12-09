@@ -16,6 +16,7 @@ import useCanvasStore from "../store/canvasStore";
 import useAuthStore from "../store/authStore";
 
 const BoardAssistant = lazy(() => import("../components/BoardAssistant/BoardAssistant"));
+const RoomPanel = lazy(() => import("../components/Room/RoomPanel"));
 
 export function BoardEditor({ id, shareId }) {
   const [board, setBoard] = useState(null);
@@ -23,6 +24,7 @@ export function BoardEditor({ id, shareId }) {
   const [showShare, setShowShare] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [assistantOpen, setAssistantOpen] = useState(null);
+  const [roomOpen, setRoomOpen] = useState(true);
   const user = useAuthStore((state) => state.user);
   const { canEdit, isOwner, connectionError, shareMode, paper, viewport, followUserId } = useCanvasStore();
   const socket = useSocket(board?.id, shareId);
@@ -89,7 +91,8 @@ export function BoardEditor({ id, shareId }) {
 
   return (
     <div className="board-workspace" data-paper={paper}>
-      <Header onOpenShare={() => setShowShare(true)} socketEmitters={socket} />
+      <Header onOpenShare={() => setShowShare(true)} socketEmitters={socket} isRoom={board.kind === "room"}
+        roomOpen={roomOpen} onToggleRoom={() => setRoomOpen((current) => !current)} />
       <Canvas socketEmitters={socket} onShowShortcuts={() => setShowShortcuts(true)} />
       {canEdit && <Toolbar onUndo={undo} onRedo={redo} assistantOpen={Boolean(assistantOpen)} onToggleAssistant={() => setAssistantOpen(!assistantOpen)} />}
       {canEdit && <PropertiesPanel emitStrokeUpdate={emitStrokeUpdate} />}
@@ -101,6 +104,10 @@ export function BoardEditor({ id, shareId }) {
           emitStrokeEnd={socket.emitStrokeEnd} onClose={() => setAssistantOpen(false)} />
       </Suspense>}
       {isOwner && <ShareModal isOpen={showShare} onClose={() => setShowShare(false)} />}
+      {board.kind === "room" && <Suspense fallback={null}>
+        <RoomPanel socket={socket.roomSocket} boardId={board.id} shareId={shareId} canEdit={canEdit}
+          open={roomOpen} onClose={() => setRoomOpen(false)} />
+      </Suspense>}
       {shareId && shareMode === "view" && (
         <div id="view-only-banner" className="view-only-banner" role="status">View only</div>
       )}

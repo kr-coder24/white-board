@@ -80,6 +80,7 @@ export default function App() {
           }
         />
         <Route path="/board/share/:shareId" element={<SharedBoardPage />} />
+        <Route path="/room/:id" element={<ProtectedRoute><BoardPage /></ProtectedRoute>} />
         <Route path="/auth/callback" element={<AuthCallbackPage />} />
       </Routes>
 

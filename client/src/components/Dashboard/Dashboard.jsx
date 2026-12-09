@@ -8,6 +8,7 @@ import {
   Share2,
   LogOut,
   Pencil,
+  MessagesSquare,
   Link2,
   X,
 } from "lucide-react";
@@ -23,6 +24,7 @@ export default function Dashboard() {
   const [isCreating, setIsCreating] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [showTemplates, setShowTemplates] = useState(false);
+  const [creatingRoom, setCreatingRoom] = useState(false);
   const [googleAvailable, setGoogleAvailable] = useState(false);
   const navigate = useNavigate();
   const { user, logout, requireAuth } = useAuthStore();
@@ -69,6 +71,15 @@ export default function Dashboard() {
     } finally {
       setIsCreating(false);
     }
+  };
+
+  const createRoom = async () => {
+    setCreatingRoom(true);
+    try {
+      const { data } = await axios.post("/api/boards", { kind: "room", name: "Untitled Room" });
+      navigate(`/room/${data.board.id}`);
+    } catch { toast.error("Failed to create room"); }
+    finally { setCreatingRoom(false); }
   };
 
   const deleteBoard = async (e, boardId) => {
@@ -137,12 +148,15 @@ export default function Dashboard() {
         <div className="flex flex-wrap items-center justify-between gap-3 mb-8">
           <div>
             <h1 className="dashboard-title">My boards</h1>
-            <p className="text-sm mt-1" style={{ color: "var(--color-dark-300)" }}>Your whiteboards</p>
+            <p className="text-sm mt-1" style={{ color: "var(--color-dark-300)" }}>Boards and collaboration rooms</p>
           </div>
           <div className="flex flex-wrap gap-2">
+          <button onClick={() => requireAuth(createRoom)} disabled={isCreating || creatingRoom} className="btn-ghost flex items-center gap-2">
+            <MessagesSquare size={17} />{creatingRoom ? "Creating…" : "New Room"}
+          </button>
           <button
             onClick={() => requireAuth(() => setShowTemplates(true))}
-            disabled={isCreating}
+            disabled={isCreating || creatingRoom}
             className="btn-primary flex items-center gap-2"
             id="create-board-btn"
           >
@@ -175,7 +189,7 @@ export default function Dashboard() {
             {boards.map((board) => (
               <div
                 key={board._id}
-                onClick={() => navigate("/board/" + board._id)}
+                onClick={() => navigate(`/${board.kind === "room" ? "room" : "board"}/${board._id}`)}
                 className="board-card rounded-xl overflow-hidden cursor-pointer group"
                 style={{ background: "white", border: "1px solid var(--color-glass-border)" }}
                 id={`board-card-${board._id}`}
@@ -190,7 +204,7 @@ export default function Dashboard() {
                 >
                   {!board.thumbnail && <Pencil size={28} style={{ color: "var(--color-dark-500)" }} />}
                   <div className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center" style={{ background: "rgba(0,0,0,0.4)" }}>
-                    <span className="text-sm font-medium text-white">Open Board</span>
+                    <span className="text-sm font-medium text-white">{board.kind === "room" ? "Open Room" : "Open Board"}</span>
                   </div>
                 </div>
                 <div className="p-4">
@@ -201,6 +215,7 @@ export default function Dashboard() {
                       {formatDate(board.updatedAt)}
                     </div>
                     <div className="flex gap-1">
+                      {board.kind === "room" && <span className="room-card-label"><MessagesSquare size={13} /> Room</span>}
                       {board.shareMode !== "private" && (
                         <div className="p-1.5 rounded-md" style={{ background: "rgba(16, 185, 129, 0.1)", color: "var(--color-accent-emerald)" }}>
                           <Share2 size={12} />

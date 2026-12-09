@@ -10,6 +10,8 @@ const Session = require("./models/Session");
 const User = require("./models/User");
 const BoardEvent = require("./models/BoardEvent");
 const FlowchartUsage = require("./models/FlowchartUsage");
+const RoomMessage = require("./models/RoomMessage");
+const RoomVoiceSeat = require("./models/RoomVoiceSeat");
 const EmailChallenge = require("./models/EmailChallenge");
 
 const port = Number(process.env.PORT || 5000);
@@ -32,7 +34,7 @@ async function start() {
   }
 
   await connectDB();
-  await Promise.all([Board.init(), Stroke.init(), Session.init(), User.init(), EmailChallenge.init()]);
+  await Promise.all([Board.init(), Stroke.init(), Session.init(), User.init(), RoomMessage.init(), RoomVoiceSeat.init(), EmailChallenge.init()]);
   if (boardFeed) await BoardEvent.init();
   if (process.env.GROQ_API_KEY) await FlowchartUsage.init();
 
@@ -45,6 +47,7 @@ async function start() {
     for (const client of redis) client.on("error", (error) => console.error("Redis error:", error.message));
     await Promise.all(redis.map((client) => client.connect()));
     io.adapter(createAdapter(pub, sub));
+    app.set("roomLimitsRedis", { client: pub, namespace: mongoose.connection.name });
   }
 
   if (boardFeed) await boardFeed.start();

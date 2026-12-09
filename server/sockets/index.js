@@ -10,8 +10,10 @@ const { saveImage } = require("../services/boardAssets");
 const { validateStrokePayload, validateStrokeUpdate, isId, isPoint, isBounds, isRecord, validateStyle } = require("../utils/validateStroke");
 const { boardPermissions, getShareLinks, canReadBoard, canWriteBoard, canMutateStroke } = require("./boardAuth");
 const { createPreviewDelivery } = require("./previewDelivery");
+const { createRoomRealtime } = require("./roomRealtime");
 
 const roomPreviews = new WeakMap();
+const realtimeRooms = new WeakMap();
 
 function roomName(boardId) {
   return `board:${boardId}`;
@@ -40,6 +42,7 @@ async function applyPermissions(io, board) {
     member.emit("board-access", { ...access, ...(access.isOwner && { shareLinks: getShareLinks(board) }) });
     if (!access.canRead) {
       await member.leave(room);
+      await realtimeRooms.get(io)?.leaveVoice(io.of("/").sockets.get(member.id));
       io.to(room).emit("cursor-left", { cursorId: member.id });
     } else {
       member.data.canWrite = access.canWrite;
@@ -52,6 +55,7 @@ async function removeBoard(io, boardId) {
   const room = roomName(boardId);
   io.to(room).emit("board-deleted");
   await io.in(room).socketsLeave(room);
+  await realtimeRooms.get(io)?.removeAll(boardId);
 }
 
 const rejected = (message, terminal = false) => ({ ok: false, message, terminal });
@@ -165,6 +169,8 @@ function boardState(state, distributed) {
 
 function setupSocket(io, { distributed = false } = {}) {
   const previewDelivery = createPreviewDelivery(io);
+  const roomRealtime = createRoomRealtime(io);
+  realtimeRooms.set(io, roomRealtime);
   roomPreviews.set(io, previewDelivery);
   // Distributed snapshots and live delivery must agree on the join boundary. MongoDB orders the writes.
   const runMembershipTask = distributed ? createBoardQueue() : runBoardTask;
@@ -192,11 +198,13 @@ function setupSocket(io, { distributed = false } = {}) {
           if (!access.canRead) {
             delete member.data.cursor;
             await member.leave(room);
+            await roomRealtime.leaveVoice(member);
             io.to(room).emit("cursor-left", { cursorId: member.id });
           }
         } else {
           member.emit("board-deleted");
           await member.leave(room);
+          await roomRealtime.leaveVoice(member);
         }
       }
       if (event.kind === "access") publishPresence(io, boardId).catch((error) => console.error("Board presence error:", error.message));
@@ -236,6 +244,7 @@ function setupSocket(io, { distributed = false } = {}) {
       return socket.data.boardId && socket.rooms.has(roomName(socket.data.boardId));
     }
 
+    roomRealtime.register(socket, inBoard);
 
     function canPreview() {
       return inBoard() && !socket.data.snapshotId && socket.data.canWrite;
@@ -251,6 +260,7 @@ function setupSocket(io, { distributed = false } = {}) {
       const boardId = socket.data.boardId;
       if (!boardId) return;
       delete socket.data.boardId;
+      delete socket.data.boardKind;
       delete socket.data.canWrite;
       delete socket.data.shareId;
       delete socket.data.boardRevision;
@@ -262,6 +272,7 @@ function setupSocket(io, { distributed = false } = {}) {
       for (const strokeId of previews.keys()) socket.to(room).emit("stroke-cancel", { strokeId });
       previews.clear();
       await socket.leave(room);
+      await roomRealtime.leaveVoice(socket);
       if (user) socket.to(room).emit("cursor-left", { cursorId: socket.id });
       await publishPresence(io, boardId);
     }
@@ -315,6 +326,7 @@ function setupSocket(io, { distributed = false } = {}) {
           if (!socket.connected || version !== joinVersion || (feed && !feed.isReady())) return;
           if (state.contents.strokes) snapshots?.store(boardId, state.revision, state.contents.strokes);
           socket.data.boardId = boardId;
+          socket.data.boardKind = state.board.kind || "board";
           socket.data.shareId = data.shareId || null;
           socket.data.canWrite = state.canWrite;
           socket.data.previewBatch = data.previewBatch === true;

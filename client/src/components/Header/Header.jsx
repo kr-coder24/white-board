@@ -1,16 +1,17 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { ArrowLeft, ChevronDown, Download, Pencil, Plus, Vote } from "lucide-react";
+import { ArrowLeft, ChevronDown, Download, MessageCircle, Pencil, Plus, Vote } from "lucide-react";
 import axios from "axios";
 import toast from "react-hot-toast";
 import useCanvasStore from "../../store/canvasStore";
 import useAuthStore from "../../store/authStore";
 import { exportAsPng, exportAsJson, exportAsSvg, importFromJson } from "../../utils/exportUtils";
 import { PAPER_COLORS } from "../../utils/boardAppearance";
+import BoardReactions from "../Room/BoardReactions";
 
 const SAVE_LABELS = { saved: "Saved", saving: "Saving…", connecting: "Connecting…", loading: "Loading board…", offline: "Offline", pending: "Edits pending", error: "Save failed" };
 
-export default function Header({ onOpenShare, socketEmitters }) {
+export default function Header({ onOpenShare, socketEmitters, isRoom, roomOpen, onToggleRoom }) {
   const navigate = useNavigate();
   const user = useAuthStore((state) => state.user);
   const { boardId, boardName, isOwner, canEdit, connectedUsers, saveStatus, strokes, paper, followUserId, workshopMode,
@@ -92,6 +93,8 @@ export default function Header({ onOpenShare, socketEmitters }) {
           {connectedUsers.length > 4 && <span className="presence-more">+{connectedUsers.length - 4}</span>}
         </div>}
         {canEdit && <button className="icon-button action-button" aria-label="Vote" aria-pressed={workshopMode} title="Vote on sticky notes" onClick={() => setWorkshopMode(!workshopMode)}><Vote size={17} /><span>Vote</span></button>}
+        <BoardReactions socket={socketEmitters.roomSocket} />
+        {isRoom && <button className="icon-button action-button" aria-label="Room chat" aria-expanded={roomOpen} title="Room chat and voice" onClick={onToggleRoom}><MessageCircle size={17} /><span>Room</span></button>}
         <div className="file-menu-anchor" ref={exportRef}>
           <button className="icon-button action-button" id="header-export-btn" aria-label="File options" aria-expanded={showExport} disabled={fileBusy || saveStatus === "loading"} title="File options" onClick={() => setShowExport(!showExport)}><Download size={17} /><ChevronDown size={12} /></button>
           {showExport && saveStatus !== "loading" && <div className="surface file-menu">
