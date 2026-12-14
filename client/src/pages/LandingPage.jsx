@@ -1,352 +1,130 @@
+import { useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Pencil, Users, Zap, Share2, ArrowRight } from "lucide-react";
+import { ArrowRight, AudioLines, GitFork, Headphones, MessageCircle, MousePointer2, PenLine, Plus, RotateCcw, Smile, Sparkles } from "lucide-react";
 import useAuthStore from "../store/authStore";
+
+const demos = [
+  { label: "Sketch", icon: PenLine, title: "What could we make?", notes: ["Start with\nthe small thing.", "Try one idea\nin ten minutes.", "Keep what\nworks ↗"], badge: "Maya is drawing" },
+  { label: "Plan", icon: GitFork, title: "A plan for launch", notes: ["Map the\nuser journey", "Pick one\nexperiment", "Review the\nresults ↗"], badge: "Draft from a PDF" },
+  { label: "Meet", icon: Headphones, title: "Bring the team in", notes: ["Leave a\nquick update", "Talk through\nthe next step", "Save what\nwe decided ↗"], badge: "3 people in voice" },
+];
+const features = [
+  { icon: MousePointer2, title: "Draw together", description: "See live cursors and pen strokes while teammates sketch, edit text, or arrange sticky notes." },
+  { icon: Sparkles, title: "Create with AI", description: "Ask questions, summarize a link, or turn an uploaded PDF into an editable flowchart." },
+  { icon: AudioLines, title: "Talk in a room", description: "Start a room for live voice, saved messages, and one shared conversation with the AI." },
+  { icon: Smile, title: "React in the moment", description: "Send a quick reaction while someone explains an idea, or use a vote to choose a sticky note." },
+];
+const notePositions = [[12, 36], [44, 31], [58, 60]];
+const noteColors = ["yellow", "lilac", "mint"];
+const directions = { ArrowLeft: [-3, 0], ArrowRight: [3, 0], ArrowUp: [0, -3], ArrowDown: [0, 3] };
+const sampleNotes = (mode) => demos[mode].notes.map((text, index) => ({ text, x: notePositions[index][0], y: notePositions[index][1] }));
+const clamp = (value, minimum, maximum) => Math.max(minimum, Math.min(maximum, value));
 
 export default function LandingPage() {
   const navigate = useNavigate();
   const { user, requireAuth } = useAuthStore();
+  const [demo, setDemo] = useState(0);
+  const [notes, setNotes] = useState(() => sampleNotes(0));
+  const [selected, setSelected] = useState(null);
+  const preview = useRef(null);
+  const drag = useRef(null);
+  const openWorkspace = () => requireAuth(() => navigate("/dashboard"));
+  const example = demos[demo];
+  const DemoIcon = example.icon;
 
-  const handleGetStarted = () => {
-    if (user) {
-      navigate("/dashboard");
-    } else {
-      requireAuth(() => navigate("/dashboard"));
-    }
-  };
+  function reset(mode = demo) {
+    setDemo(mode);
+    setNotes(sampleNotes(mode));
+    setSelected(null);
+    drag.current = null;
+  }
 
-  const features = [
-    {
-      icon: Pencil,
-      title: "Infinite Canvas",
-      desc: "Pan, zoom, and draw without limits. Like Excalidraw, but yours.",
-      color: "#10b981", // emerald
-    },
-    {
-      icon: Users,
-      title: "Real-time Collaboration",
-      desc: "See cursors, watch strokes appear live. Draw together, anywhere.",
-      color: "#14b8a6", // teal
-    },
-    {
-      icon: Zap,
-      title: "Full Toolkit",
-      desc: "Pen, shapes, text, eraser, select. Keyboard shortcuts for everything.",
-      color: "#f59e0b", // amber
-    },
-    {
-      icon: Share2,
-      title: "Easy Sharing",
-      desc: "Share with a link. View-only or edit access — you control it.",
-      color: "#06b6d4", // cyan
-    },
-  ];
+  function move(index, x, y) {
+    setNotes((current) => current.map((note, at) => at === index
+      ? { ...note, x: clamp(x, 2, 68), y: clamp(y, 15, 69) } : note));
+  }
 
-  return (
-    <div
-      className="h-full overflow-auto relative"
-      style={{ background: "var(--color-bg-primary)" }}
-    >
-      {/* Animated Background Orb */}
-      <div
-        className="absolute top-[-10%] left-[-10%] w-[50%] h-[50%] rounded-full opacity-20 pointer-events-none animate-pulse-glow"
-        style={{
-          background: "radial-gradient(circle, var(--color-accent-emerald) 0%, transparent 70%)",
-          filter: "blur(80px)",
-        }}
-      />
-      <div
-        className="absolute bottom-[-10%] right-[-10%] w-[50%] h-[50%] rounded-full opacity-10 pointer-events-none animate-float"
-        style={{
-          background: "radial-gradient(circle, var(--color-accent-amber) 0%, transparent 70%)",
-          filter: "blur(100px)",
-        }}
-      />
+  function startMove(event, index, note) {
+    if (event.button !== 0) return;
+    const { width, height } = preview.current.getBoundingClientRect();
+    drag.current = { index, pointer: event.pointerId, left: event.clientX, top: event.clientY, width, height, x: note.x, y: note.y };
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setSelected(index);
+  }
 
-      {/* Nav */}
-      <nav
-        className="glass-strong sticky top-0 z-20"
-        style={{ borderBottom: "1px solid rgba(255,255,255,0.06)" }}
-      >
-        <div className="max-w-6xl mx-auto px-6 py-4 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div
-              className="w-9 h-9 rounded-xl flex items-center justify-center"
-              style={{
-                background:
-                  "linear-gradient(135deg, var(--color-accent-emerald), var(--color-accent-teal))",
-              }}
-            >
-              <Pencil size={18} color="white" />
-            </div>
-            <span className="text-lg font-bold gradient-text">Whiteboard</span>
-          </div>
+  function movePointer(event) {
+    const start = drag.current;
+    if (!start || start.pointer !== event.pointerId) return;
+    move(start.index, start.x + (event.clientX - start.left) * 100 / start.width, start.y + (event.clientY - start.top) * 100 / start.height);
+  }
 
-          <div className="flex items-center gap-3">
-            {user ? (
-              <button
-                onClick={() => navigate("/dashboard")}
-                className="btn-primary flex items-center gap-2"
-                id="landing-dashboard-btn"
-              >
-                Dashboard
-                <ArrowRight size={16} />
-              </button>
-            ) : (
-              <>
-                <button
-                  onClick={() =>
-                    useAuthStore.getState().openAuthModal(() => navigate("/dashboard"))
-                  }
-                  className="btn-ghost"
-                  id="landing-signin-btn"
-                >
-                  Sign In
-                </button>
-                <button
-                  onClick={handleGetStarted}
-                  className="btn-primary"
-                  id="landing-getstarted-btn"
-                >
-                  Get Started
-                </button>
-              </>
-            )}
-          </div>
-        </div>
+  function moveWithKeyboard(event, index, note) {
+    const delta = directions[event.key];
+    if (!delta) return;
+    event.preventDefault();
+    move(index, note.x + delta[0], note.y + delta[1]);
+    setSelected(index);
+  }
+
+  function addNote() {
+    if (notes.length >= 5) return;
+    setSelected(notes.length);
+    setNotes((current) => [...current, { text: "New idea", x: current.length === 3 ? 23 : 45, y: current.length === 3 ? 61 : 18 }]);
+  }
+
+  return <div className="landing-workspace">
+    <header className="site-header">
+      <a className="wordmark" href="/"><span><PenLine size={21} /></span> Whiteboard</a>
+      <nav className="landing-nav" aria-label="Home">
+        <a className="landing-features-link" href="#features">Features</a>
+        <button className="btn-ghost" onClick={openWorkspace}>{user ? "My boards" : "Sign in"}</button>
       </nav>
-
-      {/* Hero */}
-      <section className="max-w-6xl mx-auto px-6 pt-20 pb-16 text-center">
-        <div className="animate-fadeIn">
-          <div
-            className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full text-xs font-medium mb-6 animate-fadeIn"
-            style={{
-              background: "rgba(16, 185, 129, 0.1)",
-              border: "1px solid rgba(16, 185, 129, 0.2)",
-              color: "var(--color-accent-emerald)",
-            }}
-          >
-            <Zap size={12} />
-            Real-time collaborative drawing
+    </header>
+    <main>
+      <div className="landing-main">
+        <section className="landing-copy" aria-labelledby="landing-title">
+          <h1 id="landing-title">Room for <em>big ideas.</em></h1>
+          <p>Sketch with your team, turn a PDF into an editable diagram, or start a room to talk through the next step.</p>
+          <div className="landing-actions">
+            <button className="btn-primary" id="landing-getstarted-btn" onClick={openWorkspace}>{user ? "Open my boards" : "Start a board"}<ArrowRight size={18} /></button>
+            <a className="landing-features-link" href="#preview">Try the board preview</a>
           </div>
-
-          <h1
-            className="text-5xl md:text-7xl font-extrabold mb-6 leading-tight"
-            style={{ color: "#e2e2ea" }}
-          >
-            Draw ideas,
-            <br />
-            <span className="gradient-text">together</span>
-          </h1>
-
-          <p
-            className="text-lg md:text-xl max-w-2xl mx-auto mb-10"
-            style={{ color: "var(--color-dark-200)", lineHeight: "1.7" }}
-          >
-            A beautiful infinite whiteboard for teams. Draw, diagram, and brainstorm
-            in real-time with anyone, anywhere.
-          </p>
-
-          <div className="flex items-center justify-center gap-4">
-            <button
-              onClick={handleGetStarted}
-              className="btn-primary text-base px-8 py-3 flex items-center gap-2"
-              id="hero-cta-btn"
-            >
-              Start Drawing
-              <ArrowRight size={18} />
-            </button>
+        </section>
+        <section className="landing-demo" id="preview" aria-label="Interactive whiteboard preview">
+          <div className="landing-board" ref={preview}>
+            <div className="landing-board-label"><DemoIcon size={14} /> {example.label} together</div>
+            <div className="sample-title">{example.title}</div>
+            {notes.map((note, index) => <button key={`${demo}-${index}`} type="button" className={`sample-note sample-note-${noteColors[index % noteColors.length]}`}
+              style={{ left: `${note.x}%`, top: `${note.y}%`, zIndex: selected === index ? 2 : 1 }}
+              aria-label={note.text.trim().replace(/\s+/g, " ") || "Blank note"} aria-pressed={selected === index}
+              onPointerDown={(event) => startMove(event, index, note)} onPointerMove={movePointer}
+              onLostPointerCapture={() => { drag.current = null; }} onClick={() => setSelected(index)}
+              onKeyDown={(event) => moveWithKeyboard(event, index, note)}>
+              {note.text || "Blank note"}
+            </button>)}
+            <div className="landing-demo-presence"><DemoIcon size={14} />{example.badge}</div>
           </div>
+          <div className="landing-demo-controls" aria-label="Preview mode">
+            {demos.map(({ label, icon: Icon }, index) => <button key={label} aria-pressed={index === demo} onClick={() => reset(index)}><Icon size={15} />{label}</button>)}
+          </div>
+          <div className="landing-preview-tools">
+            <button className="btn-ghost" type="button" onClick={addNote} disabled={notes.length >= 5}><Plus size={14} /> Add note</button>
+            {selected === null ? <p>Drag a note, or focus it and use the arrow keys.</p> : <input className="input-field" aria-label="Edit selected note" maxLength={65}
+              value={notes[selected].text} onChange={(event) => setNotes((current) => current.map((note, index) => index === selected ? { ...note, text: event.target.value } : note))} />}
+            <button className="btn-ghost" type="button" aria-label="Reset preview" onClick={() => reset()}><RotateCcw size={15} /></button>
+          </div>
+        </section>
+      </div>
+      <section className="landing-feature-area" id="features" aria-labelledby="feature-title">
+        <div className="landing-section-heading"><h2 id="feature-title">From a first sketch to a shared plan.</h2><p>Use the canvas on its own, or start a room when the work needs a conversation.</p></div>
+        <div className="landing-feature-grid">
+          {features.map(({ icon: Icon, title, description }) => <article key={title}><span><Icon size={20} /></span><h3>{title}</h3><p>{description}</p></article>)}
         </div>
-
-        {/* Canvas preview */}
-        <div
-          className="mt-16 rounded-2xl overflow-hidden mx-auto max-w-4xl animate-slideUp"
-          style={{
-            background: "var(--color-dark-800)",
-            border: "1px solid var(--color-dark-600)",
-            boxShadow: "0 25px 60px rgba(0, 0, 0, 0.4)",
-            height: "360px",
-            position: "relative",
-          }}
-        >
-          {/* Simulated canvas with grid dots */}
-          <div
-            className="w-full h-full relative"
-            style={{
-              background:
-                "radial-gradient(circle, rgba(255,255,255,0.03) 1px, transparent 1px)",
-              backgroundSize: "30px 30px",
-            }}
-          >
-            {/* Decorative strokes */}
-            <svg
-              className="absolute inset-0 w-full h-full"
-              viewBox="0 0 800 360"
-            >
-              <defs>
-                <linearGradient id="stroke1" x1="0%" y1="0%" x2="100%" y2="0%">
-                  <stop offset="0%" stopColor="var(--color-accent-emerald)" stopOpacity="0.8" />
-                  <stop offset="100%" stopColor="var(--color-accent-cyan)" stopOpacity="0.8" />
-                </linearGradient>
-                <linearGradient id="stroke2" x1="0%" y1="0%" x2="100%" y2="100%">
-                  <stop offset="0%" stopColor="var(--color-accent-amber)" stopOpacity="0.6" />
-                  <stop offset="100%" stopColor="var(--color-accent-red)" stopOpacity="0.6" />
-                </linearGradient>
-                <style>
-                  {`
-                    @keyframes drawPath {
-                      0% { stroke-dasharray: 1000; stroke-dashoffset: 1000; }
-                      100% { stroke-dasharray: 1000; stroke-dashoffset: 0; }
-                    }
-                    .draw-anim { animation: drawPath 3s ease-out forwards; }
-                  `}
-                </style>
-              </defs>
-              {/* Freehand curves */}
-              <path
-                className="draw-anim"
-                d="M50 180 C 150 80, 250 100, 350 160 S 550 240, 700 120"
-                stroke="url(#stroke1)"
-                strokeWidth="3"
-                fill="none"
-                strokeLinecap="round"
-                opacity="0.7"
-              />
-              {/* Rectangle */}
-              <rect
-                className="draw-anim"
-                x="550"
-                y="60"
-                width="180"
-                height="120"
-                rx="4"
-                stroke="var(--color-accent-cyan)"
-                strokeWidth="2"
-                fill="none"
-                opacity="0.5"
-                style={{ animationDelay: "0.5s" }}
-              />
-              {/* Circle */}
-              <ellipse
-                className="draw-anim"
-                cx="200"
-                cy="250"
-                rx="80"
-                ry="60"
-                stroke="var(--color-accent-amber)"
-                strokeWidth="2"
-                fill="none"
-                opacity="0.5"
-                style={{ animationDelay: "1s" }}
-              />
-              {/* Line */}
-              <line
-                className="draw-anim"
-                x1="400"
-                y1="220"
-                x2="650"
-                y2="270"
-                stroke="url(#stroke2)"
-                strokeWidth="2"
-                strokeLinecap="round"
-                opacity="0.6"
-                style={{ animationDelay: "1.5s" }}
-              />
-              {/* Cursor indicators */}
-              <circle cx="430" cy="175" r="4" fill="var(--color-accent-emerald)" opacity="0.8" className="animate-pulse" />
-              <circle cx="680" cy="180" r="4" fill="var(--color-accent-amber)" opacity="0.8" className="animate-pulse" style={{ animationDelay: "1s" }} />
-            </svg>
-
-            {/* Fake cursor labels */}
-            <div
-              className="absolute px-2 py-0.5 rounded text-xs font-medium text-white transition-all duration-1000 ease-in-out"
-              style={{
-                left: "435px",
-                top: "160px",
-                background: "var(--color-accent-emerald)",
-                fontSize: "10px",
-              }}
-            >
-              Alice
-            </div>
-            <div
-              className="absolute px-2 py-0.5 rounded text-xs font-medium text-white transition-all duration-1000 ease-in-out"
-              style={{
-                left: "685px",
-                top: "165px",
-                background: "var(--color-accent-amber)",
-                fontSize: "10px",
-              }}
-            >
-              Bob
-            </div>
-          </div>
+        <div className="landing-room-strip">
+          <div><h2>Start with a board. Bring people into the room.</h2><p>Share a view or edit link, see who’s there, and keep the decisions on the canvas.</p></div>
+          <div className="landing-room-icons" aria-hidden="true"><MousePointer2 size={22} /><MessageCircle size={22} /><Headphones size={22} /></div>
         </div>
       </section>
-
-      {/* Features */}
-      <section className="max-w-6xl mx-auto px-6 py-16">
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-          {features.map((f, i) => {
-            const Icon = f.icon;
-            return (
-              <div
-                key={i}
-                className="rounded-2xl p-6 transition-all hover:translate-y-[-4px] hover:scale-[1.02] cursor-default animate-slideUp"
-                style={{
-                  background: "var(--color-dark-800)",
-                  border: "1px solid var(--color-dark-600)",
-                  animationDelay: `${i * 0.1}s`,
-                  boxShadow: "0 4px 20px rgba(0,0,0,0.2)",
-                }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.borderColor = f.color;
-                  e.currentTarget.style.boxShadow = `0 10px 30px ${f.color}20`;
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.borderColor = "var(--color-dark-600)";
-                  e.currentTarget.style.boxShadow = "0 4px 20px rgba(0,0,0,0.2)";
-                }}
-              >
-                <div
-                  className="w-11 h-11 rounded-xl flex items-center justify-center mb-4 transition-transform duration-300 group-hover:scale-110"
-                  style={{
-                    background: `${f.color}15`,
-                  }}
-                >
-                  <Icon size={20} style={{ color: f.color }} />
-                </div>
-                <h3
-                  className="font-semibold mb-2"
-                  style={{ color: "#e2e2ea" }}
-                >
-                  {f.title}
-                </h3>
-                <p
-                  className="text-sm leading-relaxed"
-                  style={{ color: "var(--color-dark-200)" }}
-                >
-                  {f.desc}
-                </p>
-              </div>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* Footer */}
-      <footer
-        className="max-w-6xl mx-auto px-6 py-8 text-center"
-        style={{
-          borderTop: "1px solid var(--color-dark-600)",
-          color: "var(--color-dark-400)",
-        }}
-      >
-        <p className="text-xs">
-          Built with ❤️ using React, Canvas API, Socket.IO & MongoDB
-        </p>
-      </footer>
-    </div>
-  );
+    </main>
+  </div>;
 }
