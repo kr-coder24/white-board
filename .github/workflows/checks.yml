@@ -1,0 +1,56 @@
+name: Whiteboard checks
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      mongo:
+        image: mongo:8.0
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.adminCommand({ping:1}).ok'"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            client/package-lock.json
+            server/package-lock.json
+      - run: npm ci
+        working-directory: client
+      - run: npm test && npm run build && npm audit --omit=dev --audit-level=high
+        working-directory: client
+      - run: npm ci
+        working-directory: server
+      - name: Start test MongoDB replica set
+        run: |
+          docker run -d --name whiteboard-replica -p 127.0.0.1:27018:27018 mongo:8.0 --replSet whiteboardTest --bind_ip_all --port 27018
+          for attempt in {1..30}; do
+            docker exec whiteboard-replica mongosh --quiet --port 27018 --eval 'db.adminCommand({ping:1}).ok' && break
+            sleep 1
+          done
+          docker exec whiteboard-replica mongosh --quiet --port 27018 --eval 'rs.initiate({_id:"whiteboardTest",members:[{_id:0,host:"127.0.0.1:27018"}]})'
+          for attempt in {1..30}; do
+            if docker exec whiteboard-replica mongosh --quiet --port 27018 --eval 'quit(db.hello().isWritablePrimary ? 0 : 1)'; then exit 0; fi
+            sleep 1
+          done
+          docker logs whiteboard-replica
+          exit 1
+      - run: npm test -- --runInBand && npm run test:integration && npm audit --omit=dev --audit-level=high
+        working-directory: server
+        env:
+          MONGODB_TEST_URL: mongodb://127.0.0.1:27017
+          MONGODB_REPL_TEST_URL: mongodb://127.0.0.1:27018/?replicaSet=whiteboardTest
