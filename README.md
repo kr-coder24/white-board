@@ -1,125 +1,81 @@
 # Whiteboard
 
-Whiteboard is a collaborative canvas for sketching, diagramming, and running workshops. Work together with live cursors and drawing previews, organize ideas with sticky notes and votes, or create a room with saved chat and voice. The board assistant can use a prompt, PDF, image, or public link to draft content you can place on the canvas.
+Whiteboard is a shared canvas for brainstorming, mapping workflows, and running workshops. Draw together in real time, turn a document into an editable flowchart, or move the discussion into a room with chat and voice.
 
-[What you can do](#what-you-can-do) · [Run locally](#run-locally) · [Architecture](#architecture) · [Configuration](#configuration) · [Test](#test)
+[Features](#features) · [Local development](#local-development) · [Architecture](#architecture) · [Tests](#tests)
 
-## What you can do
+Try the interactive canvas on the homepage. Switch between Sketch, Plan, and Meet, then move or edit a sticky note without creating an account.
 
-| Area | Capabilities |
+## Features
+
+| Area | What you can do |
 | --- | --- |
-| Canvas | Infinite workspace with pen, shapes, arrows, text, sticky notes, images, templates, undo and redo, and automatic shape recognition. Choose a light or dark canvas and adjust the grid. |
-| Live collaboration | See cursors and pen strokes, follow a presenter, vote on sticky notes, and send emoji reactions. Saved edits can replay after a reconnect. |
-| Sharing | Create separate **View** and **Edit** links. Both require sign-in. Owners can revoke them independently. Older links open in view-only mode. |
-| Rooms | Create a canvas with persistent text chat, a shared AI thread, and opt-in voice. Viewers can chat, react, and join voice. Editors can also ask the shared AI. |
-| Board assistant | Ask questions, summarize public links, ground a draft in an attachment, generate an editable flowchart, or create a visual and insert it on the board. |
-| Export and import | Export PNG, SVG, or portable JSON. Import a JSON file as a new board. |
+| **Canvas** | Draw freehand or use shapes, arrows, text, images, and sticky notes. Start with a template, turn on sketch recognition, and choose light or dark paper with a grid. |
+| **Collaboration** | See live cursors and drawing previews, follow a presenter, vote on sticky notes, and send reactions. Pending edits can recover after a reconnect. |
+| **Sharing** | Invite signed-in collaborators with separate **View** and **Edit** links. Owners can revoke each link independently. |
+| **Rooms** | Work on a shared canvas with saved text chat and up to six people in a WebRTC voice call. Editors can ask the room's shared AI. |
+| **Board assistant** | Use a prompt, PDF, image, or public link as context. Add a summary, an editable flowchart, or a generated visual to the canvas. |
+| **Portability** | Export PNG, SVG, or JSON. Import a JSON export to create a new board. |
 
-The homepage includes a sample board. Visitors can switch between Sketch, Plan, and Meet, then move, edit, add, or reset notes before signing in.
+## Local development
 
-## Run locally
+**Requirements** — Node.js 22.13+, npm, and MongoDB. Docker Compose can start MongoDB for you. Redis and external API keys are optional for a single local instance.
 
-Use Node.js **22.13 or later**, npm, and MongoDB. Docker Compose is optional. A single app instance works with standalone MongoDB and can run without Redis, object storage, or third-party keys.
-
-From the repository root, start MongoDB if you do not already have a local instance.
+From the repository root, start MongoDB if you need it and create the server environment file. On Windows PowerShell, use `Copy-Item server/.env.example server/.env` for the copy step.
 
 ```sh
 docker compose up -d mongo
+cp server/.env.example server/.env
 ```
 
-Copy [server/.env.example](server/.env.example) to `server/.env`. Its defaults point to MongoDB on `127.0.0.1:27017`, the API on port `5000`, and the frontend on `localhost:5173`.
+| API terminal | Web terminal |
+| --- | --- |
+| `cd server` | `cd client` |
+| `npm ci` | `npm ci` |
+| `npm run dev` | `npm run dev` |
 
-**Terminal 1**
+Open [localhost:5173](http://localhost:5173). Vite sends API and Socket.IO traffic to port `5000`. Create a local email and password account, then open **New Board** or **New Room**. Use a second browser profile to test a share link with a different account.
 
-```sh
-cd server
-npm ci
-npm run dev
-```
+### Optional integrations
 
-**Terminal 2**
+| Integration | Server settings |
+| --- | --- |
+| Google sign-in | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `JWT_SECRET`. The default callback is `/api/auth/google/callback` on the app's public origin. |
+| Verified email registration | `RESEND_API_KEY`, `AUTH_EMAIL_FROM` |
+| AI and image generation | `GROQ_API_KEY` for the assistant and room AI. `CLOUDFLARE_AI_ACCOUNT_ID` and `CLOUDFLARE_AI_API_TOKEN` optionally enable FLUX image generation. |
+| Private image storage | `BOARD_ASSET_BUCKET`, `BOARD_ASSET_REGION`, and S3 credentials. Use `BOARD_ASSET_ENDPOINT` with an S3-compatible provider. |
+| Multi-gateway collaboration | `DISTRIBUTED_BOARD_SYNC=true`, a MongoDB replica set, and `REDIS_URL` |
+| Voice relay | `TURN_URLS` and `TURN_SHARED_SECRET` for users who need relayed audio |
 
-```sh
-cd client
-npm ci
-npm run dev
-```
-
-Open [localhost:5173](http://localhost:5173). Vite proxies `/api` and `/socket.io` to the backend. Create a local account from **Sign in**, then choose **New Board** or **New Room** in **My boards**. To test collaboration, open the share link in a separate browser profile and sign in with another account.
+See the [server environment template](server/.env.example) for defaults and overrides.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    Browser["React editor and Canvas"] -->|"HTTP and Socket.IO"| Gateway["Node.js and Express gateway"]
-    Browser -->|"Pending edits"| Offline["IndexedDB"]
-    Gateway -->|"Boards, accounts, sessions and edits"| Mongo["MongoDB"]
-    Gateway -->|"Live events across gateways"| Redis["Redis"]
-    Gateway -->|"Board images"| Bucket["Private S3-compatible bucket"]
-    Gateway -->|"AI prompts and context"| Groq["Groq"]
-    Browser <-->|"WebRTC audio, optionally via TURN"| Peer["Room participants"]
+    Client["React canvas"] <-->|"HTTP and Socket.IO"| Server["Express gateway"]
+    Client -->|"Pending edits"| Local["IndexedDB"]
+    Server -->|"Boards, revisions, sessions, chat"| DB["MongoDB"]
+    Server -.->|"Live events across gateways"| Redis["Redis"]
+    Server -.->|"Private board images"| Storage["S3-compatible storage"]
+    Server -.->|"Prompts and context"| AI["Groq"]
+    Client <-->|"WebRTC audio"| Peers["Room participants"]
 ```
 
-- **Client** uses React, Vite, Zustand, and Canvas. It renders live previews separately from committed artwork and selects visible elements before drawing or loading images.
-- **Saved edits** in distributed mode commit the board revision and event together in MongoDB. Reconnecting clients replay up to 100 missed edits within a 1 MiB payload budget, or load a fresh snapshot. Snapshots stream in acknowledged chunks of up to 96 elements or about 384 KiB, with an exception for a larger single element. The event log expires after seven days.
-- **Live events** use Socket.IO. With Redis, gateways share cursors, previews, presence, chat, reactions, and voice signaling. Boards with at least 12 connected tabs batch cursor and stroke previews every 80 ms per gateway.
-- **Offline recovery** stores pending edits in IndexedDB on the current browser origin. The same account must reopen the board through the same access path and still have edit rights. Drafts older than seven days are discarded on recovery.
-- **Accounts and access** use HTTP-only session cookies. The server checks board permissions for both API requests and socket operations. Images are served through the authenticated board API.
-- **Voice** uses audio-only WebRTC with a six-person limit per room across gateways. The app sends signaling through Socket.IO, while microphone audio travels between browsers or through a configured TURN relay.
+- **Distributed board sync** uses revisioned edits and chunked snapshots. A reconnect can replay recent edits, and clients can recover pending changes from IndexedDB.
+- **Live traffic** is separate from saved edits. Socket.IO carries previews and presence, and crowded boards batch cursor and pen updates.
+- **Access control** uses HTTP-only session cookies. The server checks board permissions on API requests, Socket.IO events, and image reads.
+- **Privacy and limits** — Board assistant attachments are processed in the browser, and relevant excerpts or images can be sent to Groq. Files are limited to 12 MB, PDFs to 30 pages, and board images to 2 MB. Audio travels between browsers or through TURN.
 
-### Project layout
+Source entry points are [client/src](client/src/), [server/routes](server/routes/), [server/sockets](server/sockets/), and [server/services](server/services/).
 
-| Path | Contents |
-| --- | --- |
-| [client/src/](client/src/) | Homepage, dashboard, canvas editor, room UI, and board assistant |
-| [server/app.js](server/app.js), [server/server.js](server/server.js) | HTTP and Socket.IO setup, configuration, startup, and health checks |
-| [server/routes/](server/routes/), [server/sockets/](server/sockets/) | Authentication, sharing, boards, rooms, AI requests, and live collaboration |
-| [server/models/](server/models/), [server/services/](server/services/) | MongoDB models, revision sync, private images, sessions, and provider integrations |
-| [server/test-integration/](server/test-integration/), [server/test-load/](server/test-load/) | HTTP and socket integration tests and a two-gateway load harness |
-| [Dockerfile](Dockerfile), [render.yaml](render.yaml) | Production container and single-service Render deployment |
-
-## Configuration
-
-Use [server/.env.example](server/.env.example) as the local template. Store deployment secrets in the host's environment settings.
-
-| Feature | Server settings |
-| --- | --- |
-| App and database | `MONGODB_URL` is required. Use `CLIENT_URL` for the public HTTPS origin of a self-hosted deployment. Render can supply its own external URL. `PORT` defaults to `5000`. |
-| Google sign-in | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `JWT_SECRET`. `GOOGLE_CALLBACK_URL` can override the default callback. |
-| Email verification | `RESEND_API_KEY` and `AUTH_EMAIL_FROM` from a verified sender. New users verify their address with an eight-digit code when email delivery is configured. |
-| AI assistant and shared room AI | `GROQ_API_KEY`. Use `GROQ_TEXT_MODEL` and `GROQ_VISION_MODEL` to override the models. The app shares the `GROQ_USER_DAILY_LIMIT` and `GROQ_APP_DAILY_LIMIT` quotas across gateways. |
-| Optional image generation | `CLOUDFLARE_AI_ACCOUNT_ID` and `CLOUDFLARE_AI_API_TOKEN` enable FLUX for text-only image prompts. The default mode renders illustrations from a Groq-generated composition. |
-| Image storage | `BOARD_ASSET_BUCKET`, `BOARD_ASSET_REGION`, and credentials scoped to the bucket. Set `BOARD_ASSET_ENDPOINT` for an S3-compatible provider. Local storage uses `BOARD_ASSET_DIR` when set. |
-| Multiple gateways | `DISTRIBUTED_BOARD_SYNC=true`, a MongoDB replica set, and `REDIS_URL` shared by every gateway. Use load-balancer affinity for Socket.IO HTTP polling. |
-| Voice relay | Voice works on HTTPS and localhost. Set `TURN_URLS` and `TURN_SHARED_SECRET` for a TURN server that accepts time-limited HMAC credentials. `STUN_URLS` is optional. |
-
-### Sign-in and provider setup
-
-- **Local development** supports email and password accounts. A public deployment can onboard new users with Google, or with verified email when Resend is configured. Existing password accounts can still sign in.
-- **Google** requires an OAuth Web application client with the exact `/api/auth/google/callback` URL registered for each origin. Add your Google accounts as test users if the OAuth app is in Testing. An existing password user can choose **Connect Google** in **My boards** to link the same verified email address. [Google OAuth setup](https://developers.google.com/identity/protocols/oauth2/web-server)
-- **Older localhost OAuth setup** can keep `http://localhost:5000/api/auth/google/callback` by setting `GOOGLE_CALLBACK_URL` to that value, running with `NODE_ENV=development`, and opening the frontend on `localhost`. The browser shares the session cookie across ports on the same hostname.
-
-### Feature limits and data handling
-
-| Feature | Limit or behavior |
-| --- | --- |
-| Board images | Up to 2 MB per PNG, JPEG, WebP, GIF, or AVIF image. Browsers fetch the bytes through the authorized board API. |
-| Portable JSON | Up to 1,000 elements in a file under 10 MB. Exports include artwork and image bytes. Sharing permissions and individual vote identities are excluded. |
-| Board assistant | Attachments up to 12 MB and PDFs up to 30 pages. The browser extracts text and can supply up to two scanned pages as images. The assistant can read up to two public HTTPS links per request. |
-| AI context | Relevant excerpts and prepared images go to Groq. **Use board text** includes recent board text and sticky notes. Board assistant attachments and chat stay in the active browser session. Inserted elements become shared board content. |
-| Room chat and voice | History loads 40 messages at a time. Shared AI uses up to eight recent messages for context. Six participants can join voice. The whiteboard server does not record audio. |
-| Default AI budget | Five requests daily per account and 100 daily across the app, subject to the configured provider's own quota. |
-
-## Test
-
-Run these commands from the repository root.
+## Tests
 
 ```sh
 npm --prefix client test
 npm --prefix client run build
 npm --prefix server test -- --runInBand
+npm --prefix server run test:integration
 ```
 
-For `npm --prefix server run test:integration`, set `MONGODB_TEST_URL` to a disposable **loopback** MongoDB instance. Set `MONGODB_REPL_TEST_URL` to a loopback replica set to include the two-gateway tests, and set `REDIS_TEST_URL` to a loopback Redis address for cross-gateway preview and room delivery coverage. The suites create and drop randomly named test databases.
-
-The [GitHub Actions workflow](.github/workflows/checks.yml) runs the build, unit and integration tests, and production dependency audits. Set `MONGODB_REPL_TEST_URL` and run the [load harness](server/test-load/collaboration.js) with `npm --prefix server run test:load`. It measures board joins, saves, and peer delivery. Set `LOAD_REDIS_URL` for cross-gateway traffic. To stress one board, set `LOAD_BOARDS=1`, `LOAD_CLIENTS_PER_BOARD=16`, `LOAD_EDITORS_PER_BOARD=8`, `LOAD_INITIAL_STROKES=1000`, and `LOAD_CURSOR_HZ=30`. Set `LOAD_LEGACY_PREVIEWS=true` to compare unbatched previews.
+Set `MONGODB_TEST_URL` to a disposable local MongoDB instance for integration tests. Set `MONGODB_REPL_TEST_URL` and `REDIS_TEST_URL` to include cross-gateway coverage. The suite creates and drops its own test databases. The [CI workflow](.github/workflows/checks.yml) runs the build and checks, and the [load harness](server/test-load/collaboration.js) measures join, save, and peer-delivery latency.
