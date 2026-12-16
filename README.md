@@ -2,7 +2,7 @@
 
 Whiteboard is a collaborative canvas for sketching, diagramming, and running workshops. Work together with live cursors and drawing previews, organize ideas with sticky notes and votes, or create a room with saved chat and voice. The board assistant can use a prompt, PDF, image, or public link to draft content you can place on the canvas.
 
-[What you can do](#what-you-can-do) · [Run locally](#run-locally) · [Architecture](#architecture) · [Configuration](#configuration) · [Deploy](#deploy) · [Test](#test)
+[What you can do](#what-you-can-do) · [Run locally](#run-locally) · [Architecture](#architecture) · [Configuration](#configuration) · [Test](#test)
 
 ## What you can do
 
@@ -109,27 +109,6 @@ Use [server/.env.example](server/.env.example) as the local template. Store depl
 | AI context | Relevant excerpts and prepared images go to Groq. **Use board text** includes recent board text and sticky notes. Board assistant attachments and chat stay in the active browser session. Inserted elements become shared board content. |
 | Room chat and voice | History loads 40 messages at a time. Shared AI uses up to eight recent messages for context. Six participants can join voice. The whiteboard server does not record audio. |
 | Default AI budget | Five requests daily per account and 100 daily across the app, subject to the configured provider's own quota. |
-
-## Deploy
-
-### Render
-
-The [Render Blueprint](render.yaml) runs the built React frontend, the Express API, and WebSockets behind one HTTPS origin. Its default is a single **Free** web service.
-
-1. Connect the GitHub repository to Render and choose `main` when creating the Blueprint. Enter `MONGODB_URL` for a separate production database. If you use Atlas, add the Render service's outbound IP ranges to the Atlas access list. [Render and MongoDB Atlas](https://render.com/docs/connect-to-mongodb-atlas)
-2. Once Render assigns an address, register its `/api/auth/google/callback` URL with Google. Add the Google client ID and secret in Render, or configure Resend for public email registration. The Blueprint generates the signing secret.
-3. Configure a private bucket before relying on uploaded images. Render Free has an ephemeral filesystem. For Cloudflare R2, set `BOARD_ASSET_BUCKET`, `BOARD_ASSET_ENDPOINT`, `BOARD_ASSET_REGION=auto`, `AWS_ACCESS_KEY_ID`, and `AWS_SECRET_ACCESS_KEY`. Scope access to the app's bucket. [Render Free limits](https://render.com/docs/free) · [Cloudflare R2 setup](https://developers.cloudflare.com/r2/get-started/s3/)
-4. Add a Groq key for AI and TURN settings if participants need a relay. Verify `/api/health`, then test sign-in, saving a board, uploading an image, and collaboration across two browsers.
-
-Pushes to the connected branch can redeploy the app automatically. Render Free sleeps after inactivity. MongoDB, storage, AI, and email providers have their own quotas and billing.
-
-### Docker and upgrades
-
-Build the container from the repository root with `docker build -t whiteboard .`. Supply `MONGODB_URL` and an HTTPS `CLIENT_URL`. Route HTTPS and WebSocket upgrades through your reverse proxy. Configure `TRUST_PROXY` to match the proxy topology. The container listens on port `5000` by default. Use `/api/live` for liveness and `/api/health` for readiness.
-
-For one self-hosted container using local image storage, mount a persistent volume at `/var/lib/whiteboard/assets`. When switching to a bucket, copy existing `boards/` objects to the same keys before switching. Run `npm run assets:migrate` from `server/` to backfill supported legacy inline images. The command writes each object before updating its database reference and can be restarted.
-
-Use the same MongoDB database and bucket across routine releases. Before switching from one writer to multiple gateways, back up and test a restore, stop the old writers, and update all gateways and the browser bundle together. Legacy embedded strokes are migrated on first load. Users with old browser-stored sessions sign in again after upgrade.
 
 ## Test
 
