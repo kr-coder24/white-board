@@ -2,7 +2,7 @@
 
 Sketchit is a shared canvas for brainstorming, mapping workflows, and running workshops. Draw together in real time, turn a document into an editable flowchart, or move the discussion into a room with chat and voice.
 
-**[Open Sketchit](https://whiteboard-o8cc.onrender.com/)**
+**[Open Sketchit](https://sketchit-board.onrender.com/)**
 
 [Features](#features) · [Local development](#local-development) · [Architecture](#architecture) · [Tests](#tests)
 
