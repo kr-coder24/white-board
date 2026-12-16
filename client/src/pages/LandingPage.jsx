@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { ArrowRight, AudioLines, GitFork, Headphones, MessageCircle, MousePointer2, PenLine, Plus, RotateCcw, Smile, Sparkles } from "lucide-react";
 import useAuthStore from "../store/authStore";
 
@@ -78,6 +78,7 @@ export default function LandingPage() {
       <nav className="landing-nav" aria-label="Home">
         <a className="landing-features-link" href="#features">Features</a>
         <button className="btn-ghost" onClick={openWorkspace}>{user ? "My boards" : "Sign in"}</button>
+        {!user && <Link className="btn-primary" to="/signup">Create account</Link>}
       </nav>
     </header>
     <main>

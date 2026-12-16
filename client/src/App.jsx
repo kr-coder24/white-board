@@ -82,6 +82,8 @@ export default function App() {
         <Route path="/board/share/:shareId" element={<SharedBoardPage />} />
         <Route path="/room/:id" element={<ProtectedRoute><BoardPage /></ProtectedRoute>} />
         <Route path="/auth/callback" element={<AuthCallbackPage />} />
+        <Route path="/signup" element={<AuthModal key="signup" page="register" />} />
+        <Route path="/signin" element={<AuthModal key="signin" page="login" />} />
       </Routes>
 
       {/* Global auth modal overlay */}

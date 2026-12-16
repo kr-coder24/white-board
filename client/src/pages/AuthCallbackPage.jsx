@@ -1,5 +1,6 @@
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import useAuthStore from "../store/authStore";
+import { authDestination } from "../utils/googleAuth";
 
 const messages = {
   not_configured: "Google sign-in is unavailable.",
@@ -14,12 +15,11 @@ const messages = {
 export default function AuthCallbackPage() {
   const [params] = useSearchParams();
   const navigate = useNavigate();
-  const { user, openAuthModal } = useAuthStore();
-  const requested = params.get("returnTo");
-  const returnTo = /^\/(?:board\/share\/[a-zA-Z0-9_-]{1,100}|dashboard)$/.test(requested || "") ? requested : "/dashboard";
+  const { user } = useAuthStore();
+  const returnTo = authDestination(params.get("returnTo"));
+  const returnQuery = new URLSearchParams({ returnTo });
   function retry() {
-    navigate(returnTo === "/dashboard" && !user ? "/" : returnTo);
-    if (!user) openAuthModal(() => navigate(returnTo));
+    navigate(user ? returnTo : `/signin?${returnQuery}`, { replace: true });
   }
   return (
     <main className="board-gate">
@@ -27,6 +27,7 @@ export default function AuthCallbackPage() {
         <h1 id="auth-result">Google sign-in</h1>
         <p role="alert">{messages[params.get("error")] || "Google sign-in did not complete. Please try again."}</p>
         <button className="btn-primary" onClick={retry}>{user ? "Go back" : "Back to sign in"}</button>
+        {!user && <Link to={`/signup?${returnQuery}`}>Create an account with email</Link>}
         <Link to="/">Home</Link>
       </section>
     </main>

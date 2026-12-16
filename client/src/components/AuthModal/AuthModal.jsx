@@ -1,13 +1,17 @@
 import { useState, useEffect } from "react";
 import { X, Mail, Lock, User } from "lucide-react";
 import axios from "axios";
+import { Link, Navigate, useLocation } from "react-router-dom";
 import useAuthStore from "../../store/authStore";
-import { googleAuthUrl } from "../../utils/googleAuth";
+import { authDestination, googleAuthUrl } from "../../utils/googleAuth";
 
-export default function AuthModal() {
-  const { showAuthModal, closeAuthModal, login, register, isLoading, error, clearAuthError } =
+export default function AuthModal({ page }) {
+  const { user, showAuthModal, closeAuthModal, login, register, isLoading, error, clearAuthError } =
     useAuthStore();
-  const [mode, setMode] = useState("login");
+  const location = useLocation();
+  const returnTo = authDestination(page ? new URLSearchParams(location.search).get("returnTo") : location.pathname);
+  const returnQuery = new URLSearchParams({ returnTo });
+  const [mode, setMode] = useState(page || "login");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -18,17 +22,22 @@ export default function AuthModal() {
   const [feedback, setFeedback] = useState("");
 
   useEffect(() => {
-    if (!showAuthModal) return;
+    if (!page && !showAuthModal) return;
     const controller = new AbortController();
     axios.get("/api/auth/options", { signal: controller.signal }).then(({ data }) => setOptions(data))
-      .catch(() => { if (!controller.signal.aborted) setFeedback("Couldn't load sign-in options. Try reopening this window."); });
+      .catch(() => { if (!controller.signal.aborted) setFeedback("Couldn't load account options. Reload the page to try again."); });
     return () => controller.abort();
-  }, [showAuthModal]);
+  }, [showAuthModal, page]);
 
-  if (!showAuthModal) return null;
+  if (!page && !showAuthModal) return null;
+  if (page && user) return <Navigate to={returnTo} replace />;
 
   const verifiedSignup = mode === "register" && options?.emailSignUp === "verify";
   const canRegister = options?.emailSignUp === "verify" || options?.emailSignUp === "local";
+  const registerDisabled = mode === "register" && !canRegister;
+  const Container = page ? "main" : "div";
+  const Title = page ? "h1" : "h2";
+  const titleId = page ? "account-page-title" : "auth-title";
 
   async function sendCode() {
     if (sending) return;
@@ -46,6 +55,7 @@ export default function AuthModal() {
 
   async function handleSubmit(event) {
     event.preventDefault();
+    if (registerDisabled || sending || isLoading) return;
     setFeedback("");
     if (mode === "login") {
       if (await login(email, password)) setPassword("");
@@ -72,16 +82,17 @@ export default function AuthModal() {
   }
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center animate-fadeIn"
-      style={{ background: "#26253f55" }}
+    <Container
+      className={page ? "board-gate min-h-dvh" : "fixed inset-0 z-50 flex items-center justify-center animate-fadeIn overflow-y-auto"}
+      style={page ? undefined : { background: "#26253f55" }}
     >
       <div
         className="surface rounded-2xl p-8 w-[calc(100%-28px)] max-w-md relative animate-scaleIn"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="auth-title"
+        role={page ? undefined : "dialog"}
+        aria-modal={page ? undefined : "true"}
+        aria-labelledby={titleId}
       >
+        {page ? <Link className="btn-ghost text-sm inline-flex mb-4" to="/">Back to Sketchit</Link> : (
         <button
           onClick={close}
           disabled={sending || isLoading}
@@ -91,24 +102,25 @@ export default function AuthModal() {
           aria-label="Close sign-in"
         >
           <X size={18} />
-        </button>
+        </button>)}
 
         <div className="text-center mb-6">
-          <h2 className="text-2xl font-bold mb-1" id="auth-title" style={{ fontFamily: "var(--font-display)" }}>
+          <Title className="text-2xl font-bold mb-1" id={titleId} style={{ fontFamily: "var(--font-display)" }}>
             {mode === "login" ? "Welcome Back" : "Create Account"}
-          </h2>
+          </Title>
           <p className="text-sm" style={{ color: "var(--color-dark-200)" }}>
             {mode === "login"
               ? "Sign in to open your workspace"
-              : "Join and start collaborating"}
+              : "Create a Sketchit account with your email and password"}
           </p>
         </div>
 
-        {options?.google && (
+        {options?.google && page !== "register" && (
           <>
             <button
               type="button"
-              onClick={() => window.location.assign(googleAuthUrl())}
+              onClick={() => window.location.assign(googleAuthUrl({ returnTo }))}
+              disabled={sending || isLoading}
               className="w-full flex items-center justify-center gap-3 py-2.5 rounded-xl text-sm font-medium mb-4 transition-all hover:opacity-90"
               style={{
                 background: "var(--color-dark-700)",
@@ -133,7 +145,7 @@ export default function AuthModal() {
           </>
         )}
 
-        {canRegister && <div
+        {!page && canRegister && <div
           className="flex gap-1 mb-6 p-1 rounded-xl"
           style={{ background: "var(--color-dark-800)" }}
         >
@@ -179,7 +191,11 @@ export default function AuthModal() {
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-4">
+        {page === "register" && options?.emailSignUp === "off" && <p role="status" className="text-sm mb-4" style={{ color: "var(--color-text-muted)" }}>
+          Email sign-up is currently unavailable. If you already have a password, you can still sign in.
+        </p>}
+        <form onSubmit={handleSubmit}>
+          <fieldset className="space-y-4" disabled={registerDisabled}>
           {mode === "register" && (
             <div className="relative">
               <User size={16} className="absolute left-3 top-1/2 -translate-y-1/2" style={{ color: "var(--color-dark-300)" }} />
@@ -203,12 +219,14 @@ export default function AuthModal() {
           <button type="submit" className="btn-primary w-full flex items-center justify-center gap-2" disabled={isLoading || sending} id="auth-submit-btn">
             {isLoading || sending ? "Please wait…" : mode === "login" ? "Sign In" : verifiedSignup && !challengeId ? "Send verification code" : "Create Account"}
           </button>
+          </fieldset>
         </form>
 
-        {options?.emailSignUp === "off" && options.google && <p className="text-center text-sm mt-5" style={{ color: "var(--color-dark-300)" }}>
-          New here? Continue with Google to create your account.
-        </p>}
+        <p className="text-center text-sm mt-5" style={{ color: "var(--color-text-muted)" }}>
+          {page === "register" ? <>Already have an account? {" "}<Link className="underline" to={`/signin?${returnQuery}`} onClick={clearAuthError}>Sign in</Link></>
+            : <Link className="underline" to={`/signup?${returnQuery}`} onClick={page ? clearAuthError : close}>Create an account with email</Link>}
+        </p>
       </div>
-    </div>
+    </Container>
   );
 }
