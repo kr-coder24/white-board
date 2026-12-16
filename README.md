@@ -2,6 +2,8 @@
 
 Whiteboard is a shared canvas for brainstorming, mapping workflows, and running workshops. Draw together in real time, turn a document into an editable flowchart, or move the discussion into a room with chat and voice.
 
+**[Open Whiteboard](https://whiteboard-o8cc.onrender.com/)**
+
 [Features](#features) · [Local development](#local-development) · [Architecture](#architecture) · [Tests](#tests)
 
 Try the interactive canvas on the homepage. Switch between Sketch, Plan, and Meet, then move or edit a sticky note without creating an account.
