@@ -74,7 +74,7 @@ export default function LandingPage() {
 
   return <div className="landing-workspace">
     <header className="site-header">
-      <a className="wordmark" href="/"><span><PenLine size={21} /></span> Whiteboard</a>
+      <a className="wordmark" href="/"><span><PenLine size={21} /></span> Sketchit</a>
       <nav className="landing-nav" aria-label="Home">
         <a className="landing-features-link" href="#features">Features</a>
         <button className="btn-ghost" onClick={openWorkspace}>{user ? "My boards" : "Sign in"}</button>

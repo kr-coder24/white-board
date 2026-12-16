@@ -13,7 +13,7 @@ export default function SharedBoardPage() {
         <h1 id="shared-title">You have a board link.</h1>
         <p>Sign in or create an account to open the board.</p>
         <button className="btn-primary" onClick={() => openAuthModal()}>Sign in to continue <ArrowRight size={17} /></button>
-        <Link to="/">Back to Whiteboard</Link>
+        <Link to="/">Back to Sketchit</Link>
       </section>
     </main>;
   }

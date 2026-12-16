@@ -119,7 +119,7 @@ export default function Dashboard() {
         className="dashboard-header sticky top-0 z-20"
       >
         <div className="max-w-7xl mx-auto px-6 py-4 flex items-center justify-between">
-          <a className="wordmark" href="/"><span><Pencil size={18} /></span> Whiteboard</a>
+          <a className="wordmark" href="/"><span><Pencil size={18} /></span> Sketchit</a>
 
           <div className="flex items-center gap-4">
             <div className="flex items-center gap-3">

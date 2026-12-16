@@ -29,8 +29,8 @@ async function sendEmailCode(email) {
     const response = await fetch("https://api.resend.com/emails", {
       method: "POST",
       headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ from: process.env.AUTH_EMAIL_FROM, to: [email], subject: "Your Whiteboard verification code",
-        text: `Your Whiteboard verification code is ${code}. It expires in 10 minutes. Enter it in the window where you started signing up. You can ignore this email if you didn't request it.` }),
+      body: JSON.stringify({ from: process.env.AUTH_EMAIL_FROM, to: [email], subject: "Your Sketchit verification code",
+        text: `Your Sketchit verification code is ${code}. It expires in 10 minutes. Enter it in the window where you started signing up. You can ignore this email if you didn't request it.` }),
       signal: AbortSignal.timeout(8000),
     });
     await response.body?.cancel();

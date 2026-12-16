@@ -3,12 +3,12 @@ import useAuthStore from "../store/authStore";
 
 const messages = {
   not_configured: "Google sign-in is unavailable.",
-  account_exists: "This email already has a Whiteboard account. Sign in with your password, then choose Connect Google in My boards.",
+  account_exists: "This email already has a Sketchit account. Sign in with your password, then choose Connect Google in My boards.",
   access_denied: "Google sign-in was canceled.",
   email_unverified: "Google couldn't verify this account's email address. Try another Google account.",
-  link_session_ended: "Sign in to Whiteboard again before connecting Google.",
-  link_email_mismatch: "Choose the Google account that uses your Whiteboard email address.",
-  google_already_linked: "That Google account is connected to another Whiteboard account.",
+  link_session_ended: "Sign in to Sketchit again before connecting Google.",
+  link_email_mismatch: "Choose the Google account that uses your Sketchit email address.",
+  google_already_linked: "That Google account is connected to another Sketchit account.",
 };
 
 export default function AuthCallbackPage() {
