@@ -28,6 +28,11 @@ const userSchema = new mongoose.Schema(
       unique: true,
       sparse: true,
     },
+    firebaseIdentity: {
+      type: String,
+      unique: true,
+      sparse: true,
+    },
     emailVerifiedAt: Date,
     avatar: {
       type: String,

@@ -43,7 +43,7 @@ Open [localhost:5173](http://localhost:5173). Vite sends API and Socket.IO traff
 | Integration | Server settings |
 | --- | --- |
 | Google sign-in | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `JWT_SECRET`. The default callback is `/api/auth/google/callback` on the app's public origin. |
-| Verified email registration | `RESEND_API_KEY`, `AUTH_EMAIL_FROM` |
+| Verified email registration | `FIREBASE_PROJECT_ID` and `FIREBASE_API_KEY` with Firebase Email/Password enabled. New users verify through an email link. Without Firebase, `RESEND_API_KEY` and `AUTH_EMAIL_FROM` enable code verification. |
 | AI and image generation | `GROQ_API_KEY` for the assistant and room AI. `CLOUDFLARE_AI_ACCOUNT_ID` and `CLOUDFLARE_AI_API_TOKEN` optionally enable FLUX image generation. |
 | Private image storage | `BOARD_ASSET_BUCKET`, `BOARD_ASSET_REGION`, and S3 credentials. Use `BOARD_ASSET_ENDPOINT` with an S3-compatible provider. |
 | Multi-gateway collaboration | `DISTRIBUTED_BOARD_SYNC=true`, a MongoDB replica set, and `REDIS_URL` |

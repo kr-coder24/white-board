@@ -6,7 +6,7 @@ import useAuthStore from "../../store/authStore";
 import { authDestination, googleAuthUrl } from "../../utils/googleAuth";
 
 export default function AuthModal({ page }) {
-  const { user, showAuthModal, closeAuthModal, login, register, isLoading, error, clearAuthError } =
+  const { user, showAuthModal, closeAuthModal, login, register, isLoading, error, errorCode, clearAuthError } =
     useAuthStore();
   const location = useLocation();
   const returnTo = authDestination(page ? new URLSearchParams(location.search).get("returnTo") : location.pathname);
@@ -20,6 +20,7 @@ export default function AuthModal({ page }) {
   const [code, setCode] = useState("");
   const [sending, setSending] = useState(false);
   const [feedback, setFeedback] = useState("");
+  const [verificationSent, setVerificationSent] = useState(false);
 
   useEffect(() => {
     if (!page && !showAuthModal) return;
@@ -33,7 +34,7 @@ export default function AuthModal({ page }) {
   if (page && user) return <Navigate to={returnTo} replace />;
 
   const verifiedSignup = mode === "register" && options?.emailSignUp === "verify";
-  const canRegister = options?.emailSignUp === "verify" || options?.emailSignUp === "local";
+  const canRegister = ["verify", "local", "firebase"].includes(options?.emailSignUp);
   const registerDisabled = mode === "register" && !canRegister;
   const Container = page ? "main" : "div";
   const Title = page ? "h1" : "h2";
@@ -62,8 +63,29 @@ export default function AuthModal({ page }) {
     } else if (verifiedSignup && !challengeId) {
       if (new TextEncoder().encode(password).length > 72) setFeedback("Use a password of at most 72 bytes.");
       else await sendCode();
-    } else if (await register(name, email, password, verifiedSignup ? { challengeId, code } : undefined)) {
-      switchMode("login");
+    } else {
+      const result = await register(name, email, password, verifiedSignup ? { challengeId, code } : undefined);
+      if (result === "verification_required") {
+        setPassword("");
+        setVerificationSent(true);
+      } else if (result) {
+        switchMode("login");
+      }
+    }
+  }
+
+  async function resendVerification() {
+    setSending(true);
+    setFeedback("");
+    try {
+      await axios.post("/api/auth/email/resend-verification", { email, password });
+      clearAuthError();
+      setPassword("");
+      setVerificationSent(true);
+    } catch (failure) {
+      setFeedback(failure.response?.data?.message || "Couldn't send a verification link.");
+    } finally {
+      setSending(false);
     }
   }
 
@@ -73,6 +95,7 @@ export default function AuthModal({ page }) {
     setChallengeId("");
     setCode("");
     setFeedback("");
+    setVerificationSent(false);
     clearAuthError();
   }
 
@@ -194,7 +217,10 @@ export default function AuthModal({ page }) {
         {page === "register" && options?.emailSignUp === "off" && <p role="status" className="text-sm mb-4" style={{ color: "var(--color-text-muted)" }}>
           Email sign-up is currently unavailable. If you already have a password, you can still sign in.
         </p>}
-        <form onSubmit={handleSubmit}>
+        {verificationSent && <p role="status" className="text-sm mb-4" style={{ color: "var(--color-text-muted)" }}>
+          We sent a verification link to <strong>{email}</strong>. Open it, then sign in to Sketchit.
+        </p>}
+        {!(mode === "register" && verificationSent) && <form onSubmit={handleSubmit}>
           <fieldset className="space-y-4" disabled={registerDisabled}>
           {mode === "register" && (
             <div className="relative">
@@ -204,11 +230,11 @@ export default function AuthModal({ page }) {
           )}
           <div className="relative">
             <Mail size={16} className="absolute left-3 top-1/2 -translate-y-1/2" style={{ color: "var(--color-dark-300)" }} />
-            <input type="email" aria-label="Email address" placeholder="Email address" autoComplete="email" maxLength={254} value={email} readOnly={sending || isLoading} onChange={(e) => { setEmail(e.target.value); setChallengeId(""); setCode(""); }} className="input-field input-with-icon" required id="auth-email-input" />
+            <input type="email" aria-label="Email address" placeholder="Email address" autoComplete="email" maxLength={254} value={email} readOnly={sending || isLoading} onChange={(e) => { setEmail(e.target.value); setChallengeId(""); setCode(""); setVerificationSent(false); clearAuthError(); }} className="input-field input-with-icon" required id="auth-email-input" />
           </div>
           <div className="relative">
             <Lock size={16} className="absolute left-3 top-1/2 -translate-y-1/2" style={{ color: "var(--color-dark-300)" }} />
-            <input type="password" aria-label="Password" placeholder="Password" value={password} onChange={(e) => setPassword(e.target.value)} className="input-field input-with-icon" required minLength={mode === "register" ? 8 : undefined} autoComplete={mode === "register" ? "new-password" : "current-password"} id="auth-password-input" />
+            <input type="password" aria-label="Password" placeholder="Password" value={password} readOnly={sending || isLoading} onChange={(e) => { setPassword(e.target.value); clearAuthError(); }} className="input-field input-with-icon" required minLength={mode === "register" ? 8 : undefined} autoComplete={mode === "register" ? "new-password" : "current-password"} id="auth-password-input" />
           </div>
           {verifiedSignup && challengeId && <div className="space-y-2">
             <p className="text-sm" role="status">Enter the 8-digit code sent to {email}.</p>
@@ -219,11 +245,12 @@ export default function AuthModal({ page }) {
           <button type="submit" className="btn-primary w-full flex items-center justify-center gap-2" disabled={isLoading || sending} id="auth-submit-btn">
             {isLoading || sending ? "Please wait…" : mode === "login" ? "Sign In" : verifiedSignup && !challengeId ? "Send verification code" : "Create Account"}
           </button>
+          {errorCode === "email_verification_required" && <button type="button" className="btn-ghost text-sm" disabled={sending || isLoading} onClick={resendVerification}>Resend verification link</button>}
           </fieldset>
-        </form>
+        </form>}
 
         <p className="text-center text-sm mt-5" style={{ color: "var(--color-text-muted)" }}>
-          {page === "register" ? <>Already have an account? {" "}<Link className="underline" to={`/signin?${returnQuery}`} onClick={clearAuthError}>Sign in</Link></>
+          {page === "register" || mode === "register" ? <>{!verificationSent && "Already have an account? "}<Link className="underline" to={`/signin?${returnQuery}`} onClick={page ? clearAuthError : close}>Sign in</Link></>
             : <Link className="underline" to={`/signup?${returnQuery}`} onClick={page ? clearAuthError : close}>Create an account with email</Link>}
         </p>
       </div>

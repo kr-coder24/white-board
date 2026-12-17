@@ -8,15 +8,23 @@ axios.defaults.withCredentials = true;
 
 const useAuthStore = create((set, get) => {
   async function authenticate(method, details) {
-    set({ isLoading: true, error: null });
+    set({ isLoading: true, error: null, errorCode: null });
     try {
       const { data } = await axios.post(`${API}/${method}`, details);
+      if (data.verificationRequired) {
+        set({ isLoading: false });
+        return "verification_required";
+      }
       const { pendingAction, sessionVersion } = get();
       set({ user: data.user, sessionVersion: sessionVersion + 1, isLoading: false, showAuthModal: false, pendingAction: null });
       pendingAction?.();
       return true;
     } catch (error) {
-      set({ error: error.response?.data?.message || "Could not sign in", isLoading: false });
+      set({
+        error: error.response?.data?.message || "Could not sign in",
+        errorCode: error.response?.data?.code || null,
+        isLoading: false,
+      });
       return false;
     }
   }
@@ -26,13 +34,14 @@ const useAuthStore = create((set, get) => {
     sessionVersion: 0,
     isLoading: false,
     error: null,
+    errorCode: null,
     showAuthModal: false,
     pendingAction: null,
     isInitialized: false,
 
-    openAuthModal: (pendingAction = null) => set({ showAuthModal: true, pendingAction, error: null }),
-    closeAuthModal: () => set({ showAuthModal: false, pendingAction: null, error: null }),
-    clearAuthError: () => set({ error: null }),
+    openAuthModal: (pendingAction = null) => set({ showAuthModal: true, pendingAction, error: null, errorCode: null }),
+    closeAuthModal: () => set({ showAuthModal: false, pendingAction: null, error: null, errorCode: null }),
+    clearAuthError: () => set({ error: null, errorCode: null }),
     register: (name, email, password, verification) => authenticate("register", { name, email, password, ...verification }),
     login: (email, password) => authenticate("login", { email, password }),
 

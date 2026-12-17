@@ -1,5 +1,6 @@
 const { createHmac, randomBytes, randomInt } = require("node:crypto");
 const EmailChallenge = require("../models/EmailChallenge");
+const { firebaseEmailEnabled } = require("./firebaseEmailAuth");
 
 const CODE_LIFETIME_MS = 10 * 60_000;
 const RESEND_MS = 60_000;
@@ -7,6 +8,7 @@ const MAX_ATTEMPTS = 5;
 const hashCode = (id, code) => createHmac("sha256", process.env.RESEND_API_KEY).update(`${id}:${code}`).digest("hex");
 
 function emailSignUp() {
+  if (firebaseEmailEnabled()) return "firebase";
   if (process.env.RESEND_API_KEY && process.env.AUTH_EMAIL_FROM) return "verify";
   return process.env.NODE_ENV === "production" ? "off" : "local";
 }
